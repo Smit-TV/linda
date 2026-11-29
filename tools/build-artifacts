@@ -69,7 +69,7 @@ def fail(message: str) -> None:
 	sys.exit(1)
 
 
-def checkedDir(value: str | None, name: str, hint: str) -> Path:
+def checkedDir(value: str | Path | None, name: str, hint: str) -> Path:
 	if not value:
 		fail(f"{name} is not set; {hint}")
 	path = Path(value)
@@ -351,7 +351,7 @@ def main() -> None:
 	cldr.add_argument(
 		"--cldr-annotations",
 		type=Path,
-		help="the CLDR's common directory, to generate the dictionaries from instead",
+		help="the CLDR's common directory, or LINDA_CLDR_ANNOTATIONS_DIR if no checkout is named",
 	)
 	parser.add_argument(
 		"--louis-tables-dir",
@@ -373,11 +373,16 @@ def main() -> None:
 		parser.error("--out needs --docs-out")
 	print("build-artifacts: start")
 	hint = "run this inside the dev shell, or name the directory with the option"
-	cldrDir = None
-	if args.cldr_annotations is None:
-		cldrDir = checkedDir(
-			args.cldr_dir or os.environ.get("LINDA_NVDA_CLDR_DIR"), "--cldr-dir or LINDA_NVDA_CLDR_DIR", hint
-		)
+	cldrCheckout = args.cldr_dir
+	cldrAnnotations = args.cldr_annotations
+	if cldrCheckout is None and cldrAnnotations is None:
+		cldrCheckout = os.environ.get("LINDA_NVDA_CLDR_DIR")
+		if not cldrCheckout and (directory := os.environ.get("LINDA_CLDR_ANNOTATIONS_DIR")):
+			cldrAnnotations = Path(directory)
+	if cldrAnnotations is None:
+		cldrDir = checkedDir(cldrCheckout, "a CLDR input (--cldr-dir or --cldr-annotations)", hint)
+	else:
+		cldrDir = checkedDir(cldrAnnotations, "--cldr-annotations or LINDA_CLDR_ANNOTATIONS_DIR", hint)
 	tablesDir = checkedDir(
 		args.louis_tables_dir or os.environ.get("LINDA_LOUIS_TABLES_DIR"),
 		"--louis-tables-dir or LINDA_LOUIS_TABLES_DIR",
@@ -388,10 +393,10 @@ def main() -> None:
 	out = args.out.resolve() if args.out else root / "source"
 	built, total = buildCatalogues(out / "locale")
 	print(f"catalogues: {built} compiled, {total - built} already current")
-	if cldrDir is None:
-		copied, total = generateCldr(args.cldr_annotations, out / "locale")
-	else:
+	if cldrAnnotations is None:
 		copied, total = copyCldr(cldrDir, out / "locale")
+	else:
+		copied, total = generateCldr(cldrDir, out / "locale")
 	print(f"cldr.dic: {copied} copied, {total - copied} already current")
 	changed = arrangeTables(tablesDir, out / "louis")
 	if not args.out:

@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -90,6 +91,9 @@ NOTED_GAPS = {
 #: What standard error, or the report of an unraisable exception, may hold after a clean run, each
 #: with the reason it is allowed.
 ALLOWED_STANDARD_ERROR = (
+	# On hosts that restrict nested user namespaces, the distro's image
+	# loader falls back to the isolation already provided by the outer rig.
+	re.compile(r"^WARNING: Glycin running without sandbox\.\n", re.MULTILINE),
 	# NVDAHighlighter keeps its settings in a class attribute and globalVars.settingsRing keeps the
 	# last synth, both for the life of the process, so AutoSettings.__del__ runs only as the
 	# interpreter takes config apart, and fails. Windows does the same, with no standard error to show
@@ -307,6 +311,11 @@ def isProtected(path: str, tops: Collection[Path] = PROTECTED) -> bool:
 def isAudioLibrary(path: str | bytes) -> bool:
 	name = os.path.basename(os.fsdecode(path)).lower()
 	return name.removeprefix("lib").startswith(AUDIO_LIBRARIES)
+
+
+def findAudioTool(name: str) -> str | None:
+	"""Use PATH unless the fixtures were given a private search path."""
+	return shutil.which(name, path=os.environ.get("LINDA_RIG_AUDIO_PATH"))
 
 
 def isNamedEspeakLibrary(path: str | bytes) -> bool:

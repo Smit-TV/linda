@@ -558,6 +558,20 @@ def test_audioLibrariesAreKnownByName():
 	assert harness.soundReached() == []
 
 
+def test_audioToolSearchUsesPathUnlessOverridden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+	default = tmp_path / "default"
+	override = tmp_path / "override"
+	for directory in (default, override):
+		directory.mkdir()
+		(directory / "pipewire").touch(mode=0o755)
+
+	monkeypatch.setenv("PATH", str(default))
+	monkeypatch.delenv("LINDA_RIG_AUDIO_PATH", raising=False)
+	assert harness.findAudioTool("pipewire") == str(default / "pipewire")
+	monkeypatch.setenv("LINDA_RIG_AUDIO_PATH", str(override))
+	assert harness.findAudioTool("pipewire") == str(override / "pipewire")
+
+
 def test_standardErrorIsChecked(tmp_path: Path):
 	allowed = (
 		"Exception ignored in: <function AutoSettings.__del__ at 0x7fffe85965c0>\n"
