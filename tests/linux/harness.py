@@ -229,7 +229,7 @@ def requireRig() -> None:
 	why = whyNotInRig()
 	if why is not None:
 		sys.exit(
-			f"refusing to run outside the rig ({why}). Use: nix develop . -c tests/linux/rig COMMAND",
+			f"refusing to run outside the rig ({why}). Use: tests/linux/rig COMMAND",
 		)
 
 
