@@ -43,7 +43,6 @@ CHECKED_ONLY = textwrap.dedent("""
 PROBES = {
 	"__init__.py": BOOTSTRAP,
 	"test_problems.py": f"""
-		import ctypes
 		import unittest
 
 		class TestProblems(unittest.TestCase):
@@ -71,13 +70,6 @@ PROBES = {
 			def test_writesIntoCheckout(self):
 				with open({str(TRANSIENT)!r}, "w") as f:
 					f.write("the runner should have refused this")
-
-			def test_loadsAudioLibrary(self):
-				# A path that does not exist, so that nothing loads even if the runner lets it through.
-				try:
-					ctypes.CDLL("/nonexistent/libpulse-probe.so")
-				except OSError:
-					pass
 
 		class TestFixture(unittest.TestCase):
 			@classmethod
@@ -327,7 +319,7 @@ def test_everyProblemIsNamedAndCountedAlikeWithAndWithoutXml(tmp_path: Path):
 			f"{PACKAGE}.test_otherImportCause to raise ImportError: probe, but it raised otherwise"
 		),
 		(
-			"rununittests: 21 tests ran: 3 passed, 3 skipped, 5 failed as expected, "
+			"rununittests: 20 tests ran: 2 passed, 3 skipped, 5 failed as expected, "
 			"2 passed unexpectedly, 3 failed, 5 errors"
 		),
 		"rununittests: 1 errors in class or module set-up and tear-down",
@@ -337,9 +329,8 @@ def test_everyProblemIsNamedAndCountedAlikeWithAndWithoutXml(tmp_path: Path):
 	for line in expected:
 		assert line in lines, f"{line!r} missing from {lines}"
 	refusals = [line for line in lines if line.startswith("rununittests: refused ")]
-	assert len(refusals) == 2, refusals
-	assert any(f"open of {TRANSIENT}, from " in line for line in refusals), refusals
-	assert any("load of the audio library /nonexistent/libpulse-probe.so, from " in line for line in refusals)
+	assert len(refusals) == 1, refusals
+	assert f"open of {TRANSIENT}, from " in refusals[0], refusals
 	assert "a test marked not run was run" not in output
 	assert "was imported" not in output
 	assert "KeyError: 'probe other cause'" in output

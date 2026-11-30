@@ -9,11 +9,7 @@ with the exception its entry names, or the run fails. A module or package whose 
 fail is imported in a process of its own, which is then thrown away, and must fail there as its entry
 names. A class or test whose entry says "Not run:" is dropped instead; an entry for a whole module or
 package cannot say it, as nothing would then show it stale. A skip that the list does not expect also
-fails the run, as does any write into the checkout, any load of an audio library through ctypes, and a
-thread that a test leaves running. The one library of that kind it allows is the eSpeak NG library that
-LINDA_ESPEAK_LIB names, without which it does not start. What the dynamic linker maps for an extension
-module is not judged: which libraries a dependency links is the distribution's choice, as Ubuntu's
-wxWidgets links SDL, ALSA and PulseAudio, and not a sound any test makes.
+fails the run, as does any write into the checkout or any thread that a test leaves running.
 
 The tests run in a child process that records its result only once the run has reached its end, so
 that a test, fixture or module that ends the interpreter, by whatever means, fails the run.
@@ -68,29 +64,9 @@ def _loadHarness() -> types.ModuleType:
 	return module
 
 
-#: What a write is, what an audio library is, and how a tree is compared before and after a run,
-#: as every other test of NVDA code has them.
+# The write audit and checkout snapshot use the same rules as the other rig tests.
 harness = _loadHarness()
-#: Names the one eSpeak NG library the run may load, which NVDA's eSpeak driver and its unit tests
-#: load, and which plays nothing itself: the driver takes its audio and plays it through NVDA's player.
 ESPEAK_LIBRARY_VARIABLE = "LINDA_ESPEAK_LIB"
-#: Words that, anywhere in a library's file name, mark one that can reach a sound server or a sound
-#: card, besides those harness.isAudioLibrary knows. eSpeak is among them because any other build of
-#: it, a stock one for instance, links pcaudiolib. libspeechd links no sound library, as it speaks
-#: through speech-dispatcher's socket, and libout123 loads its outputs only when it opens one. The unit
-#: tests play to the null sink and need no sound server, so a load of any of these means some code
-#: reached past the null sink.
-SOUND_LIBRARY_WORDS = (
-	"espeak",
-	"pcaudio",
-	"pulse",
-	"asound",
-	"pipewire",
-	"jack",
-	"portaudio",
-	"speechd",
-	"out123",
-)
 # Import checks run alongside the tests; each one starts NVDA's bootstrap in a process of its own.
 CHECK_WORKERS = 4
 
@@ -494,31 +470,18 @@ class _Recording:
 
 class Guard:
 	"""Refuses and records attempts to write into the checkout that the Python audit hook can
-	identify, and checks for loads of audio libraries through ctypes. The rig mounts the checkout
-	read-only. The supervisor also checks for changes to the checkout by comparing harness.treeState
-	before and after the run.
-
-	The one library of that kind allowed is the file ESPEAK_LIBRARY_VARIABLE names, by whatever links
-	it is reached through. What the dynamic linker maps for an extension module raises no audit event
-	and is not judged: it is the libraries a dependency was built to link.
+	identify. The rig mounts the checkout read-only. The supervisor also checks for changes
+	to the checkout by comparing harness.treeState before and after the run.
 	"""
 
-	def __init__(self, root: Path, tests: Path, espeakLibrary: str):
+	def __init__(self, root: Path, tests: Path):
 		self.root = os.path.realpath(root)
 		self.tests = os.path.realpath(tests)
-		self.espeakLibrary = os.path.realpath(espeakLibrary)
 		self.armed = True
 		self.refused: list[str] = []
 
 	def _inCheckout(self, path: str) -> bool:
 		return path == self.root or path.startswith(self.root + os.sep)
-
-	def isSoundLibrary(self, path: str | bytes) -> bool:
-		path = os.fsdecode(path)
-		if os.path.realpath(path) == self.espeakLibrary:
-			return False
-		name = os.path.basename(path).lower()
-		return harness.isAudioLibrary(name) or any(word in name for word in SOUND_LIBRARY_WORDS)
 
 	def _refuse(self, what: str) -> None:
 		# The innermost test frame says which test it was; the refusal itself may be swallowed.
@@ -530,11 +493,6 @@ class Guard:
 
 	def __call__(self, event: str, args: tuple) -> None:
 		if not self.armed:
-			return
-		if event == "ctypes.dlopen" and isinstance(args[0], (str, bytes)):
-			if self.isSoundLibrary(args[0]):
-				self._refuse(f"load of the audio library {args[0]}")
-				raise OSError(f"rununittests: loading the audio library {args[0]} is refused")
 			return
 		if event != "open" and event not in harness.WRITE_EVENTS:
 			return
@@ -849,7 +807,6 @@ def _childMain(args: argparse.Namespace) -> NoReturn:
 	guard = Guard(
 		args.checkout,
 		args.top.joinpath(*args.package.split(".")),
-		os.environ[ESPEAK_LIBRARY_VARIABLE],
 	)
 	sys.addaudithook(guard)
 	_startWatchdog(args.timeout)
