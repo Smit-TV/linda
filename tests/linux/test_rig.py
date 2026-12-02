@@ -224,6 +224,7 @@ OUTSIDE_ADDRESS = "192.0.2.1"
 RIG_NAMESERVER = "169.254.1.1"
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_addressOutsideIsUnreachableWithoutTheVariable():
 	done = rig(sys.executable, "-c", CONNECT, OUTSIDE_ADDRESS, "443", env=withoutNetwork())
 	assert done.returncode == 1
@@ -267,14 +268,17 @@ def test_sigintHasItsDefaultAction():
 	assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_statusIsTheCommands():
 	assert rig("sh", "-c", "exit 7").returncode == 7
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_signalDeathIsReported():
 	assert rig("sh", "-c", "kill -SEGV $$").returncode == 128 + signal.SIGSEGV
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_standardInputReachesTheCommand():
 	done = rig(sys.executable, "-", stdin="print(6 * 7)\nraise SystemExit(3)\n")
 	assert (done.returncode, done.stdout) == (3, "42\n")
@@ -287,6 +291,7 @@ def test_rigsOwnFailuresHaveTheirOwnStatus():
 		assert done.stderr.startswith(("rig:", "usage:")), done.stderr
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_unknownWindowManagerIsRefused(monkeypatch: pytest.MonkeyPatch):
 	monkeypatch.setenv("LINDA_RIG_WM", "twm")
 	done = rig("true")
@@ -305,6 +310,7 @@ def test_unknownWindowManagerIsRefused(monkeypatch: pytest.MonkeyPatch):
 		({"LINDA_RIG_COMPOSITOR": "mutter", "LINDA_RIG_WM": "marco"}, "LINDA_RIG_WM is for the X session"),
 	],
 )
+@pytest.mark.usefixtures("nestedRig")
 def test_sessionChoiceIsChecked(monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], complaint: str):
 	for name, value in variables.items():
 		monkeypatch.setenv(name, value)
@@ -338,6 +344,7 @@ print(json.dumps({
 
 @pytest.mark.parametrize("xwayland", ["", "1"], ids=["noXwayland", "xwayland"])
 @pytest.mark.parametrize("compositor", ["mutter", "sway"])
+@pytest.mark.usefixtures("nestedRig")
 def test_waylandSessionHasNoXvfb(compositor: str, xwayland: str):
 	"""No Xvfb and none of its display: DISPLAY names the compositor's Xwayland when it was asked for, and
 	nothing otherwise, so that a Wayland test can never pass by taking the X route."""
@@ -367,6 +374,7 @@ def test_waylandSessionHasNoXvfb(compositor: str, xwayland: str):
 		assert seen["sockets"] == [] and "Xwayland" not in seen["processes"]
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_waylandSessionAloneMeansMutter():
 	done = rig(sys.executable, "-c", INSPECT, env={**forWaylandRig(), "LINDA_RIG_SESSION": "wayland"})
 	assert done.returncode == 0, done.stderr
@@ -392,17 +400,20 @@ def test_bindOfCheckoutIsRefused():
 		assert "would expose" in done.stderr
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_boundDirectoryIsWritableAndOutlivesTheRun(tmp_path: Path):
 	done = rig("--bind", str(tmp_path), "sh", "-c", f"echo kept > '{tmp_path}/result'")
 	assert done.returncode == 0, done.stderr
 	assert (tmp_path / "result").read_text(encoding="ascii") == "kept\n"
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_unboundDirectoryIsInvisible(tmp_path: Path):
 	(tmp_path / "secret").write_text("", encoding="ascii")
 	assert rig("test", "-e", str(tmp_path / "secret")).returncode == 1
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_callersVariablesStayOutside(monkeypatch: pytest.MonkeyPatch):
 	monkeypatch.setenv("SESSION_MANAGER", "local/host:@/tmp/.ICE-unix/1")
 	monkeypatch.setenv("LINDA_PASSED_ON", "yes")
@@ -410,6 +421,7 @@ def test_callersVariablesStayOutside(monkeypatch: pytest.MonkeyPatch):
 	assert done.stdout == "unset yes\n"
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_nothingIsLeftBehind(tmp_path: Path):
 	# The rig makes its working directory under TMPDIR, so one of its own shows what it leaves.
 	work = tmp_path / "work"
@@ -425,6 +437,7 @@ def test_nothingIsLeftBehind(tmp_path: Path):
 	assert os.listdir(work) == []
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_routeOutAndNameserverWithTheVariable():
 	"""The variable gives the sandbox a default route through pasta and names pasta's nameserver alone,
 	which is all the rig itself sets up; whether a site answers is the internet's business, not the
@@ -469,6 +482,7 @@ for address, port in zip(pairs[::2], pairs[1::2]):
 """
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_hostIsUnreachableWithTheVariable():
 	network.requireNetwork()
 	with (
@@ -489,6 +503,7 @@ def test_hostIsUnreachableWithTheVariable():
 				listener.accept()
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_hostAddressesAreShutOffWithTheVariable():
 	# The caller here has only the address pasta copied into it, which the inner rig shares and so
 	# reaches inside itself; a real host has more, and these routes are what keeps them out.
@@ -499,6 +514,7 @@ def test_hostAddressesAreShutOffWithTheVariable():
 	assert set(hostAddresses()) <= shutOff, done.stdout
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_abstractSocketIsUnreachableWithTheVariable():
 	network.requireNetwork()
 	name = f"\0linda-test_rig-{os.getpid()}"
@@ -540,6 +556,7 @@ with socket.create_server(("127.0.0.1", 47031)):
 """
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_networkedRigsRunSideBySide(tmp_path: Path):
 	network.requireNetwork()
 	runs = [
@@ -595,6 +612,7 @@ def descendants(ancestor: int) -> dict[int, str]:
 	("ending", "status"),
 	[("exit", 0), ("fail", 3), (signal.SIGTERM, 143), (signal.SIGINT, 130)],
 )
+@pytest.mark.usefixtures("nestedRig")
 def test_noHelperOutlivesANetworkedRig(tmp_path: Path, ending: str | signal.Signals, status: int):
 	network.requireNetwork()
 	work = tmp_path / "work"
@@ -645,6 +663,7 @@ def test_noHelperOutlivesANetworkedRig(tmp_path: Path, ending: str | signal.Sign
 	assert os.listdir(work) == []
 
 
+@pytest.mark.usefixtures("nestedRig")
 def test_waylandRigStartsFromAnXRunWithItsWindowManager(monkeypatch: pytest.MonkeyPatch):
 	monkeypatch.setenv("LINDA_RIG_WM", "marco")
 	done = rig("true", env={**forWaylandRig(), "LINDA_RIG_COMPOSITOR": "sway"})
