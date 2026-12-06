@@ -527,7 +527,7 @@ def test_lindaSetupWineSingleStepCommand(
 	"""T1-F14-03: linda --setup-wine configures prefix idempotently for a11y and controller."""
 	setup_cmd = [
 		sys.executable,
-		str(harness.ROOT / "source" / "linda.py"),
+		str(harness.LAUNCHER),
 		"--setup-wine",
 		str(wine_prefix),
 	]

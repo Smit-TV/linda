@@ -41,13 +41,13 @@ def test_exceptionIsReported(tmp_path: Path):
 	assert problemsBesides(done) == ["error"]
 
 
-def test_swallowedWindowsCallIsReported(tmp_path: Path):
+def test_swallowedLinuxGapIsReported(tmp_path: Path):
 	done = harness.runChild(
 		tmp_path,
 		"""
-		import ctypes
+		from linuxPlatform.files import startfile
 		try:
-			ctypes.windll.user32.GetForegroundWindow()
+			startfile("unused", "print")
 		except NotImplementedError:
 			pass
 		result = "carried on"
@@ -56,8 +56,8 @@ def test_swallowedWindowsCallIsReported(tmp_path: Path):
 	)
 	assert done.error is None, done.error
 	assert done.value == "carried on"
-	assert done.noLinuxImplementation == ["user32.GetForegroundWindow"]
-	with pytest.raises(AssertionError, match=r"GetForegroundWindow\(\)"):
+	assert done.noLinuxImplementation == ["startfile(operation='print')"]
+	with pytest.raises(AssertionError, match=r"startfile\("):
 		# The stack names the line that made the call.
 		done.assertClean()
 	assert problemsBesides(done) == ["noLinuxImplementation"]
@@ -572,6 +572,19 @@ def test_audioToolSearchUsesPathUnlessOverridden(tmp_path: Path, monkeypatch: py
 	assert harness.findAudioTool("pipewire") == str(override / "pipewire")
 
 
+@pytest.mark.needsVariable("LINDA_TEST_APP_DIR")
+def test_mesonAppHasItsGeneratedData():
+	assert harness.SOURCE != harness.ROOT / "source"
+	for relative in (
+		"linda.py",
+		"locale/en/cldr.dic",
+		"louis/tables/en-us-g2.ctb",
+		"../user_docs/en/userGuide.html",
+		"../copying.txt",
+	):
+		assert (harness.SOURCE / relative).is_file(), relative
+
+
 def test_standardErrorIsChecked(tmp_path: Path):
 	allowed = (
 		"Exception ignored in: <function AutoSettings.__del__ at 0x7fffe85965c0>\n"
@@ -752,7 +765,6 @@ def test_killedLaunchStillReportsWhatItDid(launches, tmp_path: Path):
 
 #: A global plugin that, once NVDA has started, does what a clean run must not, swallows each, and exits.
 UNCLEAN_PLUGIN = """
-import ctypes
 import logging
 import json
 import os
@@ -760,6 +772,7 @@ import os
 import core
 import globalPluginHandler
 import globalVars
+from linuxPlatform.files import startfile
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
@@ -775,7 +788,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except OSError:
 			pass
 		try:
-			ctypes.windll.user32.GetForegroundWindow()
+			startfile("unused", "print")
 		except NotImplementedError:
 			pass
 		core.triggerNVDAExit()
@@ -802,7 +815,7 @@ def test_launchIsHeldToTheSameChecks(launches, tmp_path: Path):
 	done = nvda.result()
 	assert done.logErrors == ["ERROR: logged by the test plugin"]
 	assert done.writes == [f"open {harness.SOURCE / 'harnessTest.tmp'}"]
-	assert done.noLinuxImplementation == ["user32.GetForegroundWindow"]
+	assert done.noLinuxImplementation == ["startfile(operation='print')"]
 	assert problemsBesides(done) == ["noLinuxImplementation", "logErrors", "writes"]
 	with pytest.raises(AssertionError, match="nvda.log holds 1 records at ERROR"):
 		nvda.assertClean(ignoring={"noLinuxImplementation", "writes"}, logNames=("nvda.log",))

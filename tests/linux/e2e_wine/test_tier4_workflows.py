@@ -1357,7 +1357,7 @@ def test_e2eFreshPrefixZeroTouchSetupAndRebootPersistence(
 
 		setup_cmd = [
 			sys.executable,
-			str(harness.ROOT / "source" / "linda.py"),
+			str(harness.LAUNCHER),
 			"--setup-wine",
 			str(pfx2),
 		]

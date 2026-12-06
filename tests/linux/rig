@@ -379,8 +379,8 @@ checkReadOnlyDependency() {
 	done
 }
 
-IFS=: read -ra dependencies <<<"${LINDA_RIG_RO_BIND_DIRS:-}"
-for dir in "${dependencies[@]}"; do
+addReadOnlyDependency() {
+	local dir=$1 target
 	[[ $dir == /* ]] || fail "LINDA_RIG_RO_BIND_DIRS needs absolute directories: $dir"
 	dir=$(realpath -ms -- "$dir")
 	[ -d "$dir" ] || fail "LINDA_RIG_RO_BIND_DIRS entry is not a directory: $dir"
@@ -390,6 +390,13 @@ for dir in "${dependencies[@]}"; do
 	# Keep the requested mount point so that uv's version alias works.
 	binds+=(--ro-bind "$target" "$dir")
 	visible+=("$dir")
+	readOnlyDependencies+=("$dir")
+}
+
+readOnlyDependencies=()
+IFS=: read -ra dependencies <<<"${LINDA_RIG_RO_BIND_DIRS:-}"
+for dir in "${dependencies[@]}"; do
+	addReadOnlyDependency "$dir"
 done
 visible+=("${bound[@]}")
 
@@ -402,6 +409,20 @@ mounted() {
 	done
 	return 1
 }
+
+requestedPath=${LINDA_RIG_PATH-$PATH}
+if [ -n "${LINDA_TEST_APP_DIR:-}" ]; then
+	buildPython=${LINDA_RIG_PYTHON:?the Meson build must name its Python}
+	requestedPath="$(dirname "$buildPython"):$requestedPath"
+	buildMounts=$("$buildPython" -I -B "$(dirname "$self")/rig-build-mounts") ||
+		fail "cannot discover the Meson build's read-only dependencies"
+	while IFS= read -r dir; do
+		dir=$(realpath -ms -- "$dir")
+		if ! mounted "$dir" || ! mounted "$(realpath -e -- "$dir")"; then
+			addReadOnlyDependency "$dir"
+		fi
+	done <<<"$buildMounts"
+fi
 
 visibleSearchPath() {
 	local IFS=: entry target
@@ -420,7 +441,6 @@ visibleSearchPath() {
 	echo "${kept[*]}"
 }
 
-requestedPath=${LINDA_RIG_PATH-$PATH}
 sandboxPath=$(visibleSearchPath "$requestedPath")
 if [ -z "$sandboxPath" ]; then
 	fail "no PATH entries are visible in the sandbox; check LINDA_RIG_PATH and LINDA_RIG_RO_BIND_DIRS"
@@ -433,8 +453,11 @@ fi
 bwrap=${LINDA_RIG_BWRAP:-bwrap}
 PATH=$requestedPath requireCommands "$bwrap"
 bwrap=$(PATH=$requestedPath command -v -- "$bwrap")
-python=$(PATH=$sandboxPath command -v python3) || fail "cannot find python3 on the rig's PATH"
-mounted "$(realpath -e -- "$python")" ||
+python=${LINDA_RIG_PYTHON:-}
+if [ -z "$python" ]; then
+	python=$(PATH=$sandboxPath command -v python3) || fail "cannot find python3 on the rig's PATH"
+fi
+mounted "$python" && mounted "$(realpath -e -- "$python")" ||
 	fail "python3 points outside the sandbox: $python; add its installation to LINDA_RIG_RO_BIND_DIRS"
 PATH=$sandboxPath requireCommands bash dbus-run-session dbus-send
 
@@ -530,6 +553,13 @@ pkgConfigPath=$(visibleSearchPath "${PKG_CONFIG_PATH:-}")
 if [ -n "$pkgConfigPath" ]; then
 	variables+=("PKG_CONFIG_PATH=$pkgConfigPath")
 fi
+if [ -n "${LINDA_LOUIS_LIB_DIR:-}" ]; then
+	louisLibDir=$(visibleSearchPath "$LINDA_LOUIS_LIB_DIR")
+	[ -n "$louisLibDir" ] || fail "the configured Liblouis library directory is outside the sandbox"
+	variables+=("LD_LIBRARY_PATH=$louisLibDir")
+fi
+readOnlyPath=$(IFS=:; echo "${readOnlyDependencies[*]}")
+variables+=("LINDA_RIG_RO_BIND_DIRS=$readOnlyPath")
 if [ -n "${LINDA_RIG_FONTCONFIG_FILE:-}" ]; then
 	fontConfig=$LINDA_RIG_FONTCONFIG_FILE
 	if [ ! -r "$fontConfig" ] || ! mounted "$fontConfig" || ! mounted "$(realpath -e -- "$fontConfig")"; then

@@ -41,10 +41,10 @@ from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-SOURCE = ROOT / "source"
+SOURCE = Path(os.environ.get("LINDA_TEST_APP_DIR", ROOT / "source"))
 LAUNCHER = SOURCE / "linda.py"
 #: Nothing that runs NVDA code may write here.
-PROTECTED = (SOURCE, ROOT / "tests" / "unit")
+PROTECTED = tuple(dict.fromkeys((ROOT / "source", SOURCE, ROOT / "tests" / "unit")))
 #: Directories of the checkout that git and the development tools write to while other work goes on
 #: in the same checkout; treeState does not walk them.
 UNWATCHED = frozenset(str(ROOT / name) for name in (".git", ".claude", ".ruff_cache", "engine/target"))

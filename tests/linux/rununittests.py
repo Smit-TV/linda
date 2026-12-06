@@ -14,8 +14,8 @@ fails the run, as does any write into the checkout or any thread that a test lea
 The tests run in a child process that records its result only once the run has reached its end, so
 that a test, fixture or module that ends the interpreter, by whatever means, fails the run.
 
-Run it under the rig, after tools/build-artifacts:
-	nix develop . -c tests/linux/rig python tests/linux/rununittests.py [-v] [--xml FILE]
+Run it with meson test -C build --suite linux-unit, or invoke it under the rig inside meson devenv
+to pass extra arguments.
 """
 
 import argparse
@@ -45,7 +45,6 @@ from typing import ClassVar, NoReturn
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-SOURCE = ROOT / "source"
 RUNNER = Path(__file__).resolve()
 EXCLUSIONS = HERE / "unittest-exclusions.txt"
 TEST_FILE = re.compile(r"^test[A-Za-z0-9_]*\.py$")
@@ -797,7 +796,7 @@ def _prepareImports(args: argparse.Namespace) -> None:
 	# Where upstream's editable install and discovery's top-level directory put them; never this
 	# script's directory, whose synthDrivers package would shadow NVDA's.
 	others = [path for path in sys.path if not path or os.path.realpath(path) != str(HERE)]
-	sys.path[:] = [str(SOURCE), str(args.top.resolve()), *others]
+	sys.path[:] = [str(harness.SOURCE), str(args.top.resolve()), *others]
 
 
 def _childMain(args: argparse.Namespace) -> NoReturn:

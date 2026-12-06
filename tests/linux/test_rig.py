@@ -191,8 +191,11 @@ def gitHistory() -> Path:
 
 
 def test_realHomeIsAbsent():
-	# The checkout and its history are all that is bound in from under a home directory.
-	bound = (ROOT, gitHistory())
+	# Under /home, the rig exposes the checkout, its history and named read-only dependencies.
+	dependencies = tuple(
+		Path(path) for path in os.environ.get("LINDA_RIG_RO_BIND_DIRS", "").split(":") if path
+	)
+	bound = (ROOT, gitHistory(), *dependencies)
 	visible = {
 		str(path)
 		for path in Path("/home").rglob("*")

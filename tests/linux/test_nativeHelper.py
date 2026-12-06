@@ -543,8 +543,8 @@ def test_beepRefusesABufferTooSmall(tmp_path: Path):
 
 
 def test_brailleTranslationThroughLouisHelper(tmp_path: Path):
-	builtTables = ROOT / "source" / "louis" / "tables"
-	assert builtTables.is_dir(), "run tools/build-artifacts first"
+	builtTables = harness.SOURCE / "louis" / "tables"
+	assert builtTables.is_dir(), "build Linda's braille tables first"
 	done = harness.runChild(
 		tmp_path,
 		"""

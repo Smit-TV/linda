@@ -27,7 +27,6 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 sourceLocaleDir = root / "source" / "locale"
-unitTablesDir = root / "tests" / "unit" / "brailleTables"
 userDocsDir = root / "user_docs"
 
 #: Put at the top of every page, in every language, because the guide is NVDA's for Windows and is
@@ -171,19 +170,6 @@ def arrangeTables(tablesDir: Path, louisDir: Path) -> int:
 	for name in mixedCaseTables:
 		if not (link / name).exists():
 			(link / name).symlink_to(name.lower())
-			changed += 1
-	return changed
-
-
-def copyUnitFixtures(tablesDir: Path) -> int:
-	changed = 0
-	fixtures = (
-		("en-us-comp8-ext.utb", "en-us-comp8-ext.utb"),
-		("latinLetterDef8Dots.uti", "latinLetterDef8Dots.uti"),
-		("en-us-comp8-ext.utb", "test.utb"),
-	)
-	for sourceName, targetName in fixtures:
-		if writeIfDifferent(tablesDir / sourceName, unitTablesDir / targetName):
 			changed += 1
 	return changed
 
@@ -399,8 +385,6 @@ def main() -> None:
 		copied, total = generateCldr(cldrDir, out / "locale")
 	print(f"cldr.dic: {copied} copied, {total - copied} already current")
 	changed = arrangeTables(tablesDir, out / "louis")
-	if not args.out:
-		changed += copyUnitFixtures(tablesDir)
 	print(f"braille tables: {changed} changes")
 	languages = None if args.doc_languages == "all" else set(args.doc_languages.split(","))
 	built, total = buildDocs(args.docs_out.resolve() if args.docs_out else userDocsDir, languages)
