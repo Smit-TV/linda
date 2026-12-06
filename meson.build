@@ -34,6 +34,7 @@ endif
 # The native libraries: NVDA's virtual buffer storage, and the engine's PipeWire sink and document
 # renderer; and the engine's key capture helper.
 prebuilt = get_option('prebuilt_libraries')
+native_targets = []
 if prebuilt != ''
   foreach name : libraries + helpers
     if not fs.is_file(prebuilt / name)
@@ -82,6 +83,7 @@ else
     install_dir: pkglibdir,
     install_mode: 'rwxr-xr-x',
   )
+  native_targets = [vbuf, engine]
   vbuf_path = vbuf.full_path()
   pwsink_path = engine[0].full_path()
   engine_path = engine[1].full_path()
@@ -98,7 +100,7 @@ else
     ],
     console: true,
     build_always_stale: true,
-    build_by_default: false,
+    build_by_default: get_option('program') and fs.is_file(src / 'tests/linux/rig'),
   )
 endif
 
@@ -394,12 +396,60 @@ print("; ".join(missing))
   endif
   meson.add_devenv(build_env)
   meson.add_devenv(devenv)
+
+  rig = find_program('tests/linux/rig', required: false)
+  if rig.found()
+    # Tests rebuild processes, launch private desktops and check timing in those sessions.
+    test('Python unit tests', rig,
+      args: [python, files('tests/linux/rununittests.py')], env: build_env,
+      depends: [dev_tree] + native_targets, workdir: src, suite: 'linux-unit',
+      is_parallel: false, timeout: 300,
+    )
+    has_pytest = run_command(python, '-c', 'import pytest', check: false).returncode() == 0
+    if has_pytest
+      test('Linux harness', rig,
+        args: [python, '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
+        env: build_env, depends: [dev_tree] + native_targets,
+        workdir: src, suite: 'linux-rig', is_parallel: false, timeout: 300,
+      )
+      if prebuilt == ''
+        test('PipeWire playback', rig,
+          args: [python, '-m', 'pytest', '-q', 'tests/linux/test_pipewireSink.py::test_everyFormatIsHeardAtItsLevel'],
+          env: build_env, depends: [dev_tree, pwmon] + native_targets,
+          workdir: src, suite: 'linux-audio', is_parallel: false, timeout: 180,
+        )
+      endif
+    endif
+  endif
+
+  # NVDA's View licence item reads it from beside the program's folder when it runs from source,
+  # which on Linux it always does.
+  install_data('copying.txt', install_dir: get_option('datadir') / 'linda')
+  install_data('copying.txt', install_dir: get_option('datadir') / 'licenses' / 'linda')
+  install_data('linux/linda.desktop', install_dir: get_option('datadir') / 'applications')
+  install_data('linux/linda-mime.xml', install_dir: get_option('datadir') / 'mime' / 'packages')
+  install_data('linux/io.github.mudb0y.linda.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
+  install_man('linux/linda.1', 'linux/linda-say.1')
+
+  foreach name, arguments : {'linda': '', 'linda-say': ' say'}
+    configure_file(
+      input: 'linux/launcher.in',
+      output: name,
+      configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir, 'ARGUMENTS': arguments},
+      install: true,
+      install_dir: get_option('bindir'),
+      install_mode: 'rwxr-xr-x',
+    )
+  endforeach
 endif
 
 ruff = find_program('ruff', required: false)
 if ruff.found()
   # As the dev shell checks the tree, with the scripts in tools/, which have no .py suffix.
   tools = ['tools/build-artifacts', 'tools/cargo-libraries', 'tools/install-tree']
+  if fs.is_file(src / 'tests/linux/rig-build-mounts')
+    tools += ['tests/linux/rig-build-mounts']
+  endif
   test('ruff check', ruff, args: ['check', '--no-cache', '.', tools], workdir: src, suite: 'lint')
   test('ruff format', ruff, args: ['format', '--check', '--no-cache', '.', tools], workdir: src, suite: 'lint')
 endif
