@@ -5,13 +5,11 @@ linuxPlatform/installPaths.py, then compiles every module, because the program r
 directory it cannot write. The documentation build-artifacts wrote goes to user_docs beside APP_DIR,
 where NVDA looks for it when it runs from source.
 
-install-tree APP_DIR ARTEFACTS_DIR INSTALL_PATHS_FILE DOCS_DIR, run by meson install with the
-interpreter the program runs on, which honours DESTDIR as meson does.
-
-With --development STAMP before those arguments, assemble the same layout in the build directory
-with development paths and leave Python's modules as source files.
+Meson install passes --install-paths and honours DESTDIR. Meson's default build passes
+--development-stamp to assemble the same tree without installed paths or compiled Python modules.
 """
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -68,14 +66,18 @@ def copyTree(fromDir: Path, toDir: Path, skip=lambda relative: False) -> int:
 
 
 def main() -> None:
-	args = sys.argv[1:]
-	stamp = None
-	if args[0] == "--development":
-		stamp = Path(args[1])
-		args = args[2:]
-	appDir, artefactsDir, installPaths, docsDir = args
-	destDir = os.path.abspath(os.environ["DESTDIR"]) if stamp is None and os.environ.get("DESTDIR") else ""
-	target = Path(destDir + appDir) if destDir else Path(appDir)
+	parser = argparse.ArgumentParser(description="Assemble Linda's application and documentation tree.")
+	parser.add_argument("appDir", type=Path, metavar="APP_DIR")
+	parser.add_argument("artefactsDir", type=Path, metavar="ARTEFACTS_DIR")
+	parser.add_argument("docsDir", type=Path, metavar="DOCS_DIR")
+	mode = parser.add_mutually_exclusive_group(required=True)
+	mode.add_argument("--install-paths", type=Path, help="copy the configured install paths into the tree")
+	mode.add_argument("--development-stamp", type=Path, help="stage a development tree and touch this stamp")
+	args = parser.parse_args()
+	destDir = (
+		os.path.abspath(os.environ["DESTDIR"]) if args.install_paths and os.environ.get("DESTDIR") else ""
+	)
+	target = Path(destDir + str(args.appDir)) if destDir else args.appDir
 	print(f"install-tree: start, into {target}")
 	# A copy from an earlier install is replaced whole, so that no module it had and this one lacks
 	# stays importable. Only a directory that holds the launcher is taken for one.
@@ -84,8 +86,9 @@ def main() -> None:
 	elif target.exists():
 		sys.exit(f"install-tree: error: {target} exists and is not an installed Linda; remove it by hand")
 	copied = copyTree(source, target, skipped)
-	built = copyTree(Path(artefactsDir), target)
-	shutil.copyfile(installPaths, target / "linuxPlatform" / "installPaths.py")
+	built = copyTree(args.artefactsDir, target)
+	if args.install_paths is not None:
+		shutil.copyfile(args.install_paths, target / "linuxPlatform" / "installPaths.py")
 	docsTarget = target.parent / "user_docs"
 	# Replaced whole for the same reason, so that a language the build no longer makes is not left.
 	if docsTarget.is_dir() and any((d / "styles.css").is_file() for d in docsTarget.iterdir()):
@@ -94,9 +97,9 @@ def main() -> None:
 		sys.exit(
 			f"install-tree: error: {docsTarget} exists and is not installed documentation; remove it by hand"
 		)
-	documents = copyTree(Path(docsDir), docsTarget)
+	documents = copyTree(args.docsDir, docsTarget)
 	print(f"install-tree: {copied} files from source, {built} built, {documents} of documentation")
-	if stamp is not None:
+	if args.development_stamp is not None:
 		shutil.copy2(root / "copying.txt", target.parent / "copying.txt")
 		# Test hooks are enabled only in a tree with the Linux tests beside the application.
 		linuxTests = root / "tests" / "linux"
@@ -105,7 +108,7 @@ def main() -> None:
 			testLink.parent.mkdir(exist_ok=True)
 			if not testLink.is_symlink():
 				testLink.symlink_to(linuxTests, target_is_directory=True)
-		stamp.touch()
+		args.development_stamp.touch()
 		return
 	# Compiled with the paths the files have once installed, and checked by hash alone, as nothing
 	# changes them after this.

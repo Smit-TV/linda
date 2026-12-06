@@ -248,6 +248,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_ICU_LIB_DIR": os.environ["LINDA_ICU_LIB_DIR"],
 		"LINDA_ICU_VERSION_MAJOR": os.environ["LINDA_ICU_VERSION_MAJOR"],
 		"LINDA_OPENEVV_DRIVER_DIR": os.environ.get("LINDA_OPENEVV_DRIVER_DIR", ""),
+		"LINDA_WINE_DIR": None,
 	}
 
 

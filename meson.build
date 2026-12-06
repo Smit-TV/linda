@@ -300,23 +300,25 @@ print("; ".join(missing))
     error('-Dopenevv_driver names @0@, which holds no openevv.py'.format(openevv))
   endif
 
-  interpreter_paths = {
+  install_config = configuration_data({
+    'VBUF_LIB': pkglibdir / 'libnvdaVbuf.so',
+    'VBUF_ENGINE': pkglibdir / 'libbre_vbuf.so',
+    'PWSINK_LIB': pkglibdir / 'libpwsink.so',
+    'ESPEAK_LIB': espeak_library,
     'ESPEAK_DATA_DIR': espeak_data,
     'ICU_LIB_DIR': icu_lib_dir,
     'ICU_VERSION_MAJOR': icu_major,
     'OPENEVV_DRIVER_DIR': openevv,
-  }
+  })
+  if get_option('wine_bridge')
+    install_config.set_quoted('WINE_DIR', wine_dir)
+  else
+    install_config.set('WINE_DIR', 'None')
+  endif
   install_paths = configure_file(
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
-    configuration: interpreter_paths + {
-      'VBUF_LIB': pkglibdir / 'libnvdaVbuf.so',
-      'VBUF_ENGINE': pkglibdir / 'libbre_vbuf.so',
-      'PWSINK_LIB': pkglibdir / 'libpwsink.so',
-      'ESPEAK_LIB': espeak_library,
-      'AUDIO_SINK_ENTRY': '\t"LINDA_AUDIO_SINK": "pipewire",\n',
-      'WINE_DIR_ENTRY': get_option('wine_bridge') ? '\t"LINDA_WINE_DIR": "' + wine_dir + '",\n' : '',
-    },
+    configuration: install_config,
   )
 
   # The user guide, the commands quick reference and the change log go beside the program's folder,
@@ -338,35 +340,22 @@ print("; ".join(missing))
     build_by_default: true,
   )
   meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts,
-    meson.current_build_dir() / 'installPaths.py', docs)
+    docs, '--install-paths', install_paths)
 
   dev_appdir = meson.current_build_dir() / 'dev' / 'source'
-  dev_paths = configure_file(
-    input: 'linux/installPaths.py.in',
-    output: 'devPaths.py',
-    configuration: interpreter_paths + {
-      'VBUF_LIB': vbuf_path,
-      'VBUF_ENGINE': engine_path,
-      'PWSINK_LIB': pwsink_path,
-      'ESPEAK_LIB': runtime_espeak_library,
-      'AUDIO_SINK_ENTRY': '',
-      'WINE_DIR_ENTRY': '',
-    },
-  )
   dev_tree = custom_target('dev-tree',
-    input: [built_artefacts, dev_paths],
+    input: built_artefacts,
     output: 'dev-tree.stamp',
     command: [
-      python, src / 'tools' / 'install-tree', '--development', '@OUTPUT@',
-      dev_appdir, artefacts, dev_paths, docs,
+      python, src / 'tools' / 'install-tree', dev_appdir, artefacts, docs,
+      '--development-stamp', '@OUTPUT@',
     ],
     build_by_default: true,
   )
   subdir('linux/devenv')
 
-  # The application reads devPaths.py. Tests also access the paths directly, for example to
-  # load the sink without importing NVDA, or to build a fresh installation with the same inputs.
-  louis_lib_dir = louis.get_variable(pkgconfig: 'libdir', default_value: '')
+  # Use the same build paths for Meson tests and interactive development.
+  louis_lib_dir = louis.get_variable(pkgconfig: 'libdir')
   build_env = environment({
     'LINDA_TEST_APP_DIR': dev_appdir,
     'LINDA_RIG_PYTHON': python.full_path(),
@@ -388,14 +377,9 @@ print("; ".join(missing))
     build_env.set('LINDA_PWMON', pwmon.full_path())
   endif
   python_bin = fs.parent(python.full_path())
-  build_env.prepend('PATH', python_bin)
-  devenv = environment()
-  devenv.prepend('PATH', dev_bin_dir)
-  if louis_lib_dir != ''
-    devenv.prepend('LD_LIBRARY_PATH', louis_lib_dir)
-  endif
+  build_env.prepend('PATH', [dev_bin_dir, python_bin])
+  build_env.prepend('LD_LIBRARY_PATH', louis_lib_dir)
   meson.add_devenv(build_env)
-  meson.add_devenv(devenv)
 
   rig = find_program('tests/linux/rig', required: false)
   if rig.found()
