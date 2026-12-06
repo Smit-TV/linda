@@ -41,6 +41,9 @@ if prebuilt != ''
     endif
     install_data(prebuilt / name, install_dir: pkglibdir, install_mode: 'rwxr-xr-x')
   endforeach
+  vbuf_path = prebuilt / 'libnvdaVbuf.so'
+  pwsink_path = prebuilt / 'libpwsink.so'
+  engine_path = prebuilt / 'libbre_vbuf.so'
 else
   add_languages('cpp', native: false, required: true)
   dependency('libpipewire-0.3')
@@ -48,7 +51,7 @@ else
 
   # Virtual buffer storage with the C interface in engine/vbuf. compat/ comes first on the
   # include path, so that its log.h stands in for common/log.h.
-  shared_library('nvdaVbuf',
+  vbuf = shared_library('nvdaVbuf',
     'engine/vbuf/vbufBase/storage.cpp',
     'engine/vbuf/vbufBase/utils.cpp',
     'engine/vbuf/vbufLinux.cpp',
@@ -69,7 +72,7 @@ else
   vendor = get_option('cargo_vendor_dir')
   vendor_args = vendor == '' ? [] : ['--vendor-dir', vendor]
   cargo_target = meson.current_build_dir() / 'cargo-target'
-  custom_target('engine',
+  engine = custom_target('engine',
     output: ['libpwsink.so', 'libbre_vbuf.so'] + helpers,
     command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
     console: true,
@@ -79,12 +82,15 @@ else
     install_dir: pkglibdir,
     install_mode: 'rwxr-xr-x',
   )
+  vbuf_path = vbuf.full_path()
+  pwsink_path = engine[0].full_path()
+  engine_path = engine[1].full_path()
   test('engine core', python,
     args: [src / 'tools' / 'cargo-libraries', '--test', vendor_args, cargo.full_path(), cargo_target],
     suite: 'engine',
     timeout: 1800,
   )
-  custom_target('pwmon',
+  pwmon = custom_target('pwmon',
     output: 'pwmon',
     command: [
       python, src / 'tools' / 'cargo-libraries',
@@ -250,6 +256,7 @@ print("; ".join(missing))
   endif
 
   espeak_library = get_option('espeak_library')
+  runtime_espeak_library = espeak_library
   espeak_data = get_option('espeak_data')
   if espeak_library == ''
     espeak = dependency('espeak-ng', required: false)
@@ -258,6 +265,7 @@ print("; ".join(missing))
     endif
     warning('eSpeak NG is the system\'s @0@, which no test run has proven; Linda is tested with the fork NVDA pins'.format(espeak.version()))
     espeak_library = 'libespeak-ng.so.1'
+    runtime_espeak_library = espeak.get_variable(pkgconfig: 'libdir') / espeak_library
     if espeak_data == ''
       # Debian keeps the data under the multiarch library directory, others under share.
       foreach candidate : [
@@ -290,18 +298,21 @@ print("; ".join(missing))
     error('-Dopenevv_driver names @0@, which holds no openevv.py'.format(openevv))
   endif
 
+  interpreter_paths = {
+    'ESPEAK_DATA_DIR': espeak_data,
+    'ICU_LIB_DIR': icu_lib_dir,
+    'ICU_VERSION_MAJOR': icu_major,
+    'OPENEVV_DRIVER_DIR': openevv,
+  }
   install_paths = configure_file(
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
-    configuration: {
+    configuration: interpreter_paths + {
       'VBUF_LIB': pkglibdir / 'libnvdaVbuf.so',
       'VBUF_ENGINE': pkglibdir / 'libbre_vbuf.so',
       'PWSINK_LIB': pkglibdir / 'libpwsink.so',
       'ESPEAK_LIB': espeak_library,
-      'ESPEAK_DATA_DIR': espeak_data,
-      'ICU_LIB_DIR': icu_lib_dir,
-      'ICU_VERSION_MAJOR': icu_major,
-      'OPENEVV_DRIVER_DIR': openevv,
+      'AUDIO_SINK_ENTRY': '\t"LINDA_AUDIO_SINK": "pipewire",\n',
       'WINE_DIR_ENTRY': get_option('wine_bridge') ? '\t"LINDA_WINE_DIR": "' + wine_dir + '",\n' : '',
     },
   )
@@ -310,7 +321,7 @@ print("; ".join(missing))
   # where NVDA looks for them when it runs from source.
   artefacts = meson.current_build_dir() / 'artefacts'
   docs = meson.current_build_dir() / 'user_docs'
-  custom_target('artefacts',
+  built_artefacts = custom_target('artefacts',
     output: 'artefacts.stamp',
     command: [
       python, src / 'tools' / 'build-artifacts',
@@ -327,25 +338,62 @@ print("; ".join(missing))
   meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts,
     meson.current_build_dir() / 'installPaths.py', docs)
 
-  # NVDA's View licence item reads it from beside the program's folder when it runs from source,
-  # which on Linux it always does.
-  install_data('copying.txt', install_dir: get_option('datadir') / 'linda')
-  install_data('copying.txt', install_dir: get_option('datadir') / 'licenses' / 'linda')
-  install_data('linux/linda.desktop', install_dir: get_option('datadir') / 'applications')
-  install_data('linux/linda-mime.xml', install_dir: get_option('datadir') / 'mime' / 'packages')
-  install_data('linux/io.github.mudb0y.linda.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
-  install_man('linux/linda.1', 'linux/linda-say.1')
+  dev_appdir = meson.current_build_dir() / 'dev' / 'source'
+  dev_paths = configure_file(
+    input: 'linux/installPaths.py.in',
+    output: 'devPaths.py',
+    configuration: interpreter_paths + {
+      'VBUF_LIB': vbuf_path,
+      'VBUF_ENGINE': engine_path,
+      'PWSINK_LIB': pwsink_path,
+      'ESPEAK_LIB': runtime_espeak_library,
+      'AUDIO_SINK_ENTRY': '',
+      'WINE_DIR_ENTRY': '',
+    },
+  )
+  dev_tree = custom_target('dev-tree',
+    input: [built_artefacts, dev_paths],
+    output: 'dev-tree.stamp',
+    command: [
+      python, src / 'tools' / 'install-tree', '--development', '@OUTPUT@',
+      dev_appdir, artefacts, dev_paths, docs,
+    ],
+    build_by_default: true,
+  )
+  subdir('linux/devenv')
 
-  foreach name, arguments : {'linda': '', 'linda-say': ' say'}
-    configure_file(
-      input: 'linux/launcher.in',
-      output: name,
-      configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir, 'ARGUMENTS': arguments},
-      install: true,
-      install_dir: get_option('bindir'),
-      install_mode: 'rwxr-xr-x',
-    )
-  endforeach
+  # The application reads devPaths.py. Tests also access the paths directly, for example to
+  # load the sink without importing NVDA, or to build a fresh installation with the same inputs.
+  louis_lib_dir = louis.get_variable(pkgconfig: 'libdir', default_value: '')
+  build_env = environment({
+    'LINDA_TEST_APP_DIR': dev_appdir,
+    'LINDA_RIG_PYTHON': python.full_path(),
+    'LINDA_VBUF_LIB': vbuf_path,
+    'LINDA_VBUF_ENGINE': engine_path,
+    'LINDA_PWSINK_LIB': pwsink_path,
+    'LINDA_ESPEAK_LIB': runtime_espeak_library,
+    'LINDA_ESPEAK_DATA_DIR': espeak_data,
+    'LINDA_ICU_LIB_DIR': icu_lib_dir,
+    'LINDA_ICU_VERSION_MAJOR': icu_major,
+    'LINDA_OPENEVV_DRIVER_DIR': openevv,
+    'LINDA_NVDA_CLDR_DIR': cldr,
+    'LINDA_CLDR_ANNOTATIONS_DIR': cldr == '' ? cldr_annotations : '',
+    'LINDA_LOUIS_TABLES_DIR': tables,
+    'LINDA_LIBLOUIS_VERSION': louis.version(),
+    'LINDA_LOUIS_LIB_DIR': louis_lib_dir,
+  })
+  if prebuilt == ''
+    build_env.set('LINDA_PWMON', pwmon.full_path())
+  endif
+  python_bin = fs.parent(python.full_path())
+  build_env.prepend('PATH', python_bin)
+  devenv = environment()
+  devenv.prepend('PATH', dev_bin_dir)
+  if louis_lib_dir != ''
+    devenv.prepend('LD_LIBRARY_PATH', louis_lib_dir)
+  endif
+  meson.add_devenv(build_env)
+  meson.add_devenv(devenv)
 endif
 
 ruff = find_program('ruff', required: false)

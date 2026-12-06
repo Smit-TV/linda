@@ -7,6 +7,9 @@ where NVDA looks for it when it runs from source.
 
 install-tree APP_DIR ARTEFACTS_DIR INSTALL_PATHS_FILE DOCS_DIR, run by meson install with the
 interpreter the program runs on, which honours DESTDIR as meson does.
+
+With --development STAMP before those arguments, assemble the same layout in the build directory
+with development paths and leave Python's modules as source files.
 """
 
 import os
@@ -65,8 +68,13 @@ def copyTree(fromDir: Path, toDir: Path, skip=lambda relative: False) -> int:
 
 
 def main() -> None:
-	appDir, artefactsDir, installPaths, docsDir = sys.argv[1:5]
-	destDir = os.path.abspath(os.environ["DESTDIR"]) if os.environ.get("DESTDIR") else ""
+	args = sys.argv[1:]
+	stamp = None
+	if args[0] == "--development":
+		stamp = Path(args[1])
+		args = args[2:]
+	appDir, artefactsDir, installPaths, docsDir = args
+	destDir = os.path.abspath(os.environ["DESTDIR"]) if stamp is None and os.environ.get("DESTDIR") else ""
 	target = Path(destDir + appDir) if destDir else Path(appDir)
 	print(f"install-tree: start, into {target}")
 	# A copy from an earlier install is replaced whole, so that no module it had and this one lacks
@@ -88,6 +96,17 @@ def main() -> None:
 		)
 	documents = copyTree(Path(docsDir), docsTarget)
 	print(f"install-tree: {copied} files from source, {built} built, {documents} of documentation")
+	if stamp is not None:
+		shutil.copy2(root / "copying.txt", target.parent / "copying.txt")
+		# Test hooks are enabled only in a tree with the Linux tests beside the application.
+		linuxTests = root / "tests" / "linux"
+		if linuxTests.is_dir():
+			testLink = target.parent / "tests" / "linux"
+			testLink.parent.mkdir(exist_ok=True)
+			if not testLink.is_symlink():
+				testLink.symlink_to(linuxTests, target_is_directory=True)
+		stamp.touch()
+		return
 	# Compiled with the paths the files have once installed, and checked by hash alone, as nothing
 	# changes them after this.
 	command = [sys.executable, "-m", "compileall", "-q", "-j0", "--invalidation-mode", "unchecked-hash"]
