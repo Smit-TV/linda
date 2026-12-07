@@ -96,7 +96,7 @@ let
       lib.findFirst (lib.hasPrefix prefix) (throw "source/buildVersion.py sets no version_${name}") versionLines
     );
 
-  appDir = "$out/share/linda/source";
+  appDir = "$out/share/linda";
 
   # Only what each shape builds from, so that a change elsewhere does not rebuild it. Built from a
   # git flake, the flake's source holds only tracked files, so nothing generated in the checkout comes
@@ -219,6 +219,11 @@ stdenv.mkDerivation {
     install -Dm755 cargo-target/release/pwmon "$pwmon/bin/pwmon"
   '';
 
+  postPatch = lib.optionalString (!librariesOnly) ''
+    substituteInPlace linux/installed-python \
+      --replace-fail /usr/bin/python3 ${python}/bin/python3
+  '';
+
   # After wrapGAppsHook3 has gathered its arguments, and after the launchers' interpreter line has
   # been pointed at the store.
   postFixup = lib.optionalString (!librariesOnly) (
@@ -273,10 +278,10 @@ stdenv.mkDerivation {
         fi
       done
     ''}
-    # Where documentationUtils looks for the Help menu's pages when NVDA runs from source.
+    # User documentation is installed under the documentation directory.
     for page in userGuide keyCommands changes; do
-      if [ ! -f "${appDir}/../user_docs/en/$page.html" ]; then
-        echo "error: share/linda/user_docs/en holds no $page.html"
+      if [ ! -f "$out/share/doc/linda/en/$page.html" ]; then
+        echo "error: share/doc/linda/en holds no $page.html"
         exit 1
       fi
     done

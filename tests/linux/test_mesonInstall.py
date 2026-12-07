@@ -16,8 +16,8 @@ them. It speaks through eSpeak NG on the PipeWire fixture.
 import json
 import os
 import re
-import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,7 +99,7 @@ class Installed:
 
 	@property
 	def appDir(self) -> Path:
-		return self.path(f"{PREFIX}/share/linda/source")
+		return self.path(f"{PREFIX}/share/linda")
 
 	def installPaths(self) -> dict[str, str]:
 		text = (self.appDir / "linuxPlatform" / "installPaths.py").read_text(encoding="utf-8")
@@ -132,7 +132,6 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	"""Every file outside the Python tree, by name, and the Python tree with what the build made."""
 	expected = {
 		f"{PREFIX}/bin/linda",
-		f"{PREFIX}/share/linda/copying.txt",
 		f"{PREFIX}/share/licenses/linda/copying.txt",
 		f"{PREFIX}/share/applications/linda.desktop",
 		f"{PREFIX}/share/mime/packages/linda-mime.xml",
@@ -144,8 +143,9 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	appDir = installed.appDir
 	for directory, names, files in os.walk(installed.destDir):
 		if Path(directory) == appDir.parent:
-			names.remove("source")
-			names.remove("user_docs")
+			names.remove("linda")
+		if Path(directory) == appDir.parent / "doc":
+			names.remove("linda")
 		found.update("/" + str((Path(directory) / name).relative_to(installed.destDir)) for name in files)
 	assert found == expected
 	assert os.access(installed.path(f"{PREFIX}/bin/linda"), os.X_OK)
@@ -169,17 +169,13 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		"images",
 	):
 		assert (appDir / relative).exists(), relative
-	# documentationUtils.getDocFilePath's place for the licence when NVDA runs from source, as it does
-	# on Linux: beside the program's folder.
-	assert (appDir / ".." / "copying.txt").read_bytes() == (ROOT / "copying.txt").read_bytes()
+	assert (appDir / "copying.txt").read_bytes() == (ROOT / "copying.txt").read_bytes()
 	# Nothing generated in the checkout comes along: the build directory is where it was made.
 	assert not (ROOT / "source" / "linuxPlatform" / "installPaths.py").exists()
 
 
-def test_installsTheDocumentationWhereNvdaLooksWhenRunFromSource(installed: Installed):
-	"""documentationUtils.getDocFilePath looks in user_docs beside the program's folder; each page is the
-	one in the development build, with Linda's notice at its top."""
-	docs = installed.appDir.parent / "user_docs"
+def test_installsTheGeneratedDocumentation(installed: Installed):
+	docs = installed.path(f"{PREFIX}/share/doc/linda")
 	languages = sorted(d.name for d in docs.iterdir())
 	assert len(languages) > 50 and {"en", "pl", "de_CH", "zh_TW"} <= set(languages), languages
 	for language, page in (
@@ -190,7 +186,7 @@ def test_installsTheDocumentationWhereNvdaLooksWhenRunFromSource(installed: Inst
 	):
 		text = (docs / language / f"{page}.html").read_text(encoding="utf-8")
 		assert '<body>\n<div id="lindaNotice" role="note"><p>This is NVDA\'s own documentation' in text
-		assert text == (harness.SOURCE.parent / "user_docs" / language / f"{page}.html").read_text(
+		assert text == (Path(os.environ["LINDA_DOC_DIR"]) / language / f"{page}.html").read_text(
 			encoding="utf-8"
 		)
 	for name in ("styles.css", "numberedHeadings.css", "favicon.ico"):
@@ -198,41 +194,30 @@ def test_installsTheDocumentationWhereNvdaLooksWhenRunFromSource(installed: Inst
 	assert not list(docs.rglob("*.md")) and not list(docs.rglob("*.xliff"))
 
 
-def test_everyModuleIsCompiledForTheInstalledPath(installed: Installed):
-	"""The program runs with -B from a directory it cannot write, so a module without its compiled
-	file would be compiled on every start. Each is checked by hash alone and names its installed path."""
-	modules = sorted(installed.appDir.rglob("*.py"))
-	assert len(modules) > 400
-	uncompiled = [
-		str(module.relative_to(installed.appDir))
-		for module in modules
-		if not (module.parent / "__pycache__" / f"{module.stem}.cpython-313.pyc").is_file()
-	]
-	assert not uncompiled, uncompiled
-	compiled = (
-		installed.appDir / "linuxPlatform" / "__pycache__" / "installSettings.cpython-313.pyc"
-	).read_bytes()
-	# The flags word: checked by hash, without checking the source.
-	assert int.from_bytes(compiled[4:8], "little") == 0b01
-	assert f"{PREFIX}/share/linda/source/linuxPlatform/installSettings.py".encode() in compiled
-	assert str(installed.destDir).encode() not in compiled
+def test_installsPythonSourcesWithoutBuildArtifacts(installed: Installed):
+	assert len(list(installed.appDir.rglob("*.py"))) > 400
+	assert not list(installed.appDir.rglob("*.pyc"))
+	assert not list(installed.appDir.rglob("*.po"))
+	assert not (installed.appDir / "userConfig").exists()
 
 
 def test_launchersStartPythonOnTheInstalledProgram(installed: Installed):
-	python = os.path.realpath(shutil.which("python3.13"))
 	text = installed.path(f"{PREFIX}/bin/linda").read_text(encoding="utf-8")
 	lines = text.splitlines()
 	assert lines[0] == "#!/bin/sh", text
 	match = re.fullmatch(r"exec '([^']+)' -I -B '([^']+)'(.*) \"\$@\"", lines[1])
 	assert match and len(lines) == 2, text
-	assert os.path.realpath(match[1]) == python, text
-	assert match[2] == f"{PREFIX}/share/linda/source/linda.py", text
+	assert match[1] == "/usr/bin/python3", text
+	assert match[2] == f"{PREFIX}/share/linda/linda.py", text
 	assert match[3] == "", text
 
 
 def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 	values = installed.installPaths()
 	assert values == {
+		"LINDA_DATA_DIRS": f"{PREFIX}/share/linda",
+		"LINDA_DOC_DIR": f"{PREFIX}/share/doc/linda",
+		"LINDA_BINDIR": f"{PREFIX}/bin",
 		"LINDA_VBUF_LIB": f"{installed.libDir}/linda/libnvdaVbuf.so",
 		"LINDA_VBUF_ENGINE": f"{installed.libDir}/linda/libbre_vbuf.so",
 		"LINDA_PWSINK_LIB": f"{installed.libDir}/linda/libpwsink.so",
@@ -254,9 +239,13 @@ def installedEnvironment(installed: Installed) -> dict[str, str]:
 	environment = {
 		name: value
 		for name, value in os.environ.items()
-		if name not in values and name not in ("LINDA_TEST_HOOKS_DIR", "LINDA_AUDIO_CAPTURE_DIR")
+		if name not in values
+		and name not in ("LINDA_BUILD_CONFIG_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR")
+		and name not in ("LINDA_TEST_HOOKS_DIR", "LINDA_AUDIO_CAPTURE_DIR")
 	}
 	for name in ("LINDA_VBUF_LIB", "LINDA_VBUF_ENGINE", "LINDA_PWSINK_LIB"):
+		environment[name] = str(installed.path(values[name]))
+	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR"):
 		environment[name] = str(installed.path(values[name]))
 	return environment
 
@@ -265,7 +254,11 @@ def launcher(installed: Installed, name: str, directory: Path) -> list[str]:
 	"""The installed launcher, with its program's path moved into the DESTDIR."""
 	text = installed.path(f"{PREFIX}/bin/{name}").read_text(encoding="utf-8")
 	moved = directory / name
-	moved.write_text(text.replace(f"'{PREFIX}/share/linda/", f"'{installed.destDir}{PREFIX}/share/linda/"))
+	moved.write_text(
+		text.replace(f"'{PREFIX}/share/linda/", f"'{installed.destDir}{PREFIX}/share/linda/").replace(
+			"'/usr/bin/python3'", f"'{sys.executable}'"
+		)
+	)
 	return ["sh", str(moved)]
 
 
@@ -336,7 +329,14 @@ def test_installedSayIsHeardThroughPipewire(installed: Installed, pipewire: Pipe
 	monitor = pipewire.monitor()
 	started = time.monotonic_ns()
 	done = subprocess.run(
-		[*launcher(installed, "linda", tmp_path), "say", "--factory", "--synth", "espeak", "Linda, installed."],
+		[
+			*launcher(installed, "linda", tmp_path),
+			"say",
+			"--factory",
+			"--synth",
+			"espeak",
+			"Linda, installed.",
+		],
 		env=installedEnvironment(installed),
 		capture_output=True,
 		text=True,

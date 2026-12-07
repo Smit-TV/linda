@@ -1,6 +1,9 @@
 # Written by the Meson build: what this installation found and built, by the LINDA_ variable that
 # can name each instead. linuxPlatform.installSettings reads it.
 values = {
+	"LINDA_DATA_DIRS": @DATA_DIR@,
+	"LINDA_DOC_DIR": @DOC_DIR@,
+	"LINDA_BINDIR": @BINDIR@,
 	"LINDA_VBUF_LIB": "@VBUF_LIB@",
 	"LINDA_VBUF_ENGINE": "@VBUF_ENGINE@",
 	"LINDA_PWSINK_LIB": "@PWSINK_LIB@",

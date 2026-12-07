@@ -15,7 +15,8 @@ pymod = import('python')
 src = meson.project_source_root()
 prefix = get_option('prefix')
 pkglibdir = prefix / get_option('libdir') / 'linda'
-appdir = prefix / get_option('datadir') / 'linda' / 'source'
+appdir = prefix / get_option('datadir') / 'linda'
+docsdir = prefix / get_option('datadir') / 'doc' / 'linda'
 libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 # The key capture helper, a system service of its own that nothing in this build starts. It is
 # private to Linda, as the libraries are, and goes beside them.
@@ -314,6 +315,9 @@ print("; ".join(missing))
     'OPENEVV_DRIVER_DIR': openevv,
     'LOUIS_TABLES_DIR': tables,
   })
+  install_config.set_quoted('DATA_DIR', appdir)
+  install_config.set_quoted('DOC_DIR', docsdir)
+  install_config.set_quoted('BINDIR', prefix / get_option('bindir'))
   if get_option('wine_bridge')
     install_config.set_quoted('WINE_DIR', wine_dir)
   else
@@ -323,6 +327,8 @@ print("; ".join(missing))
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
     configuration: install_config,
+    install_dir: appdir / 'linuxPlatform',
+    install_tag: 'runtime',
   )
 
   # The user guide, the commands quick reference and the change log go beside the program's folder,
@@ -342,8 +348,11 @@ print("; ".join(missing))
     build_always_stale: true,
     build_by_default: true,
   )
-  meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts,
-    docs, '--install-paths', install_paths)
+  subdir('source')
+  install_data('linux/testHooks.py', install_dir: appdir / 'linuxPlatform', install_tag: 'runtime')
+  meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts, docsdir, docs,
+    install_tag: 'runtime',
+  )
 
   subdir('linux/devenv')
 
@@ -423,7 +432,7 @@ print("; ".join(missing))
   configure_file(
     input: 'linux/launcher.in',
     output: 'linda',
-    configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir},
+    configuration: {'PYTHON': fs.read('linux/installed-python').strip(), 'APPDIR': appdir},
     install: true,
     install_dir: get_option('bindir'),
     install_mode: 'rwxr-xr-x',
