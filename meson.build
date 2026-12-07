@@ -152,7 +152,7 @@ if get_option('wine_bridge')
     find_program('widl')
     wine_build = meson.current_build_dir() / 'wine'
     wine_dev_dir = wine_build
-    custom_target('wine-bridge',
+    wine_target = custom_target('wine-bridge',
       output: wine_bin_files,
       command: [
         'sh', '-c',
@@ -163,6 +163,7 @@ if get_option('wine_bridge')
       build_always_stale: true,
       build_by_default: true,
     )
+    native_targets += wine_target
     meson.add_install_script(
       make, '-C', src / 'wine', 'BUILD_DIR=' + wine_build, 'PREFIX=' + wine_dir, 'install',
     )
@@ -358,6 +359,18 @@ print("; ".join(missing))
       args: ['-I', '-B', files('tests/linux/test_applicationResources.py')],
       suite: 'portable',
     )
+  endif
+
+  if fs.is_file(src / 'tests/linux/test_installPlan.py')
+    meson_cli = find_program('meson', required: false)
+    if meson_cli.found()
+      test('staged installation', python,
+        args: ['-I', '-B', files('tests/linux/test_installPlan.py'), meson_cli.full_path(), meson.current_build_dir()],
+        depends: [built_artefacts] + native_targets + catalogues + cldr_targets,
+        suite: 'packaging',
+        is_parallel: false,
+      )
+    endif
   endif
 
   # Use the same build paths for Meson tests and interactive development.
