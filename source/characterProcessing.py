@@ -19,9 +19,9 @@ from typing import (
 )
 from collections.abc import Callable
 
+import applicationResources
 import NVDAState
 from logHandler import log
-import globalVars
 import config
 from NVDAState import WritePaths
 
@@ -103,7 +103,7 @@ class CharacterDescriptions:
 		@param locale: The characterDescriptions.dic file will be found by using this locale.
 		"""
 		self._entries: dict[str, list[str]] = {}
-		fileName = os.path.join(globalVars.appDir, "locale", locale, "characterDescriptions.dic")
+		fileName = os.path.join(applicationResources.dataPath("locale"), locale, "characterDescriptions.dic")
 		if not os.path.isfile(fileName):
 			raise LookupError(fileName)
 		f = codecs.open(fileName, "r", "utf_8_sig", errors="replace")  # noqa: SIM115
@@ -883,7 +883,7 @@ def _addSymbolDefinitions():
 	_symbolDictionaryDefinitions.append(
 		SymbolDictionaryDefinition(
 			name="cldr",
-			path=os.path.join(globalVars.appDir, "locale", "{locale}", "cldr.dic"),
+			path=os.path.join(applicationResources.cldrDir(), "{locale}", "cldr.dic"),
 			source=_SymbolDefinitionSource.BUILTIN,
 			# Translators: The name of a symbols dictionary with data from the unicode CLDR.
 			displayName=_("Unicode Consortium data (including emoji)"),
@@ -892,7 +892,7 @@ def _addSymbolDefinitions():
 	_symbolDictionaryDefinitions.append(
 		SymbolDictionaryDefinition(
 			name="builtin",
-			path=os.path.join(globalVars.appDir, "locale", "{locale}", "symbols.dic"),
+			path=os.path.join(applicationResources.dataPath("locale"), "{locale}", "symbols.dic"),
 			source=_SymbolDefinitionSource.BUILTIN,
 			allowComplexSymbols=True,
 			mandatory=True,

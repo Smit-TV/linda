@@ -8,11 +8,19 @@ because the dev shell and the tests name their own builds and switch pieces off 
 """
 
 import os
+import runpy
+from pathlib import Path
 
-try:
-	from linuxPlatform.installPaths import values as _installed
-except ImportError:
-	_installed = {}
+_configDir = os.environ.get("LINDA_BUILD_CONFIG_DIR")
+if _configDir is None:
+	try:
+		from linuxPlatform.installPaths import values as _installed
+	except ModuleNotFoundError as error:
+		if error.name != "linuxPlatform.installPaths":
+			raise
+		_installed = {}
+else:
+	_installed = runpy.run_path(str(Path(_configDir) / "installPaths.py"))["values"]
 
 
 def get(variable: str) -> str | None:

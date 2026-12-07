@@ -357,6 +357,13 @@ print("; ".join(missing))
   )
   subdir('linux/devenv')
 
+  if fs.is_file(src / 'tests/linux/test_applicationResources.py')
+    test('application resources', python,
+      args: ['-I', '-B', files('tests/linux/test_applicationResources.py')],
+      suite: 'portable',
+    )
+  endif
+
   # Use the same build paths for Meson tests and interactive development.
   louis_lib_dir = louis.get_variable(pkgconfig: 'libdir')
   build_env = environment({
