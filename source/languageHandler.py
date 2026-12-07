@@ -158,7 +158,7 @@ def _createGettextTranslation(
 		return gettext.NullTranslations(), localeName
 	try:
 		trans = gettext.translation(
-			"nvda", localedir=applicationResources.gettextDir(), languages=[localeName]
+			"linda", localedir=applicationResources.gettextDir(), languages=[localeName]
 		)
 		return trans, localeName
 	except OSError:

@@ -203,7 +203,7 @@ def test_pagesAreInTheInterfaceLanguageWithEnglishAsTheFallback(tmp_path: Path):
 			for language in ("en", "pl", "pt_BR", "de_CH", "he", "zh_HK", "kn"):
 				languageHandler.setLanguage(language)
 				found[language] = [
-					os.path.relpath(documentationUtils.getDocFilePath(page), globalVars.appDir)
+					os.path.relpath(documentationUtils.getDocFilePath(page), os.environ["LINDA_DOC_DIR"])
 					for page in ("userGuide.html", "keyCommands.html", "changes.html")
 				]
 			languageHandler.setLanguage("pl")
@@ -212,46 +212,46 @@ def test_pagesAreInTheInterfaceLanguageWithEnglishAsTheFallback(tmp_path: Path):
 			"""
 		),
 		prepare="appDir",
-		env={**env, "XDG_CONFIG_HOME": str(tmp_path / "xdgConfig")},
+		env={**env, "XDG_CONFIG_HOME": str(tmp_path / "xdgConfig"), "LINDA_DOC_DIR": str(USER_DOCS)},
 		recordLevel=logging.WARNING,
 	)
 	done.assertClean()
 	assert done.value == {
 		"en": [
-			"../user_docs/en/userGuide.html",
-			"../user_docs/en/keyCommands.html",
-			"../user_docs/en/changes.html",
+			"en/userGuide.html",
+			"en/keyCommands.html",
+			"en/changes.html",
 		],
 		"pl": [
-			"../user_docs/pl/userGuide.html",
-			"../user_docs/pl/keyCommands.html",
-			"../user_docs/pl/changes.html",
+			"pl/userGuide.html",
+			"pl/keyCommands.html",
+			"pl/changes.html",
 		],
 		"pt_BR": [
-			"../user_docs/pt_BR/userGuide.html",
-			"../user_docs/pt_BR/keyCommands.html",
-			"../user_docs/pt_BR/changes.html",
+			"pt_BR/userGuide.html",
+			"pt_BR/keyCommands.html",
+			"pt_BR/changes.html",
 		],
 		"de_CH": [
-			"../user_docs/de_CH/userGuide.html",
-			"../user_docs/de_CH/keyCommands.html",
-			"../user_docs/de_CH/changes.html",
+			"de_CH/userGuide.html",
+			"de_CH/keyCommands.html",
+			"de_CH/changes.html",
 		],
 		# Hebrew has a translated user guide and no translated change log.
 		"he": [
-			"../user_docs/he/userGuide.html",
-			"../user_docs/he/keyCommands.html",
-			"../user_docs/en/changes.html",
+			"he/userGuide.html",
+			"he/keyCommands.html",
+			"en/changes.html",
 		],
 		"zh_HK": [
-			"../user_docs/en/userGuide.html",
-			"../user_docs/en/keyCommands.html",
-			"../user_docs/en/changes.html",
+			"en/userGuide.html",
+			"en/keyCommands.html",
+			"en/changes.html",
 		],
 		"kn": [
-			"../user_docs/en/userGuide.html",
-			"../user_docs/en/keyCommands.html",
-			"../user_docs/en/changes.html",
+			"en/userGuide.html",
+			"en/keyCommands.html",
+			"en/changes.html",
 		],
 	}
 	(url,) = openedLines(opened, 1)
