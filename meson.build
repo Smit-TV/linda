@@ -22,10 +22,11 @@ libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 helpers = ['linda-keyd']
 
 if get_option('program')
-  # NVDA pins 3.13, and the code and the add-ons written against it are tested on that alone.
-  python = pymod.find_installation('python3.13', required: false)
-  if not python.found()
-    error('Python 3.13 was not found as python3.13 on PATH; NVDA pins it, so Linda runs on 3.13 only')
+  python = pymod.find_installation('python3')
+  if not python.language_version().version_compare('>=3.13')
+    error('Linda requires Python 3.13 or newer; @0@ is Python @1@'.format(
+      python.full_path(), python.language_version(),
+    ))
   endif
 else
   python = pymod.find_installation()
