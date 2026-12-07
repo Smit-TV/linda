@@ -3,3 +3,5 @@ install_data(fs.read('install-files').strip().split('\n'),
   preserve_path: true,
   install_tag: 'runtime',
 )
+
+subdir('locale')

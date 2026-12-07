@@ -633,7 +633,8 @@ def test_appDirLevelRunsFromAppDirAsTheLauncherDoes(tmp_path: Path):
 		import globalVars
 
 		# upstream's languageHandler finds its catalogues relative to the working directory.
-		translation = gettext.translation("nvda", localedir="locale", languages=["pl"])
+		import applicationResources
+		translation = gettext.translation("linda", localedir=applicationResources.gettextDir(), languages=["pl"])
 		result = {
 			"cwd": os.getcwd(),
 			"appDir": globalVars.appDir,

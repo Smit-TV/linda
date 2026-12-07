@@ -15,5 +15,7 @@ args = parser.parse_args()
 destdir = os.environ.get("DESTDIR")
 app = Path(destdir + str(args.appDir)) if destdir else args.appDir
 docs = Path(destdir + str(args.docsDir)) if destdir else args.docsDir
-shutil.copytree(args.artefactsDir / "locale", app / "locale", dirs_exist_ok=True)
+shutil.copytree(
+	args.artefactsDir / "locale", app / "locale", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.mo")
+)
 shutil.copytree(args.builtDocsDir, docs, dirs_exist_ok=True)

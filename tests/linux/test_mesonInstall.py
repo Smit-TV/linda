@@ -144,10 +144,13 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	for directory, names, files in os.walk(installed.destDir):
 		if Path(directory) == appDir.parent:
 			names.remove("linda")
+			names.remove("locale")
 		if Path(directory) == appDir.parent / "doc":
 			names.remove("linda")
 		found.update("/" + str((Path(directory) / name).relative_to(installed.destDir)) for name in files)
 	assert found == expected
+	for language in ("pl", "sq"):
+		assert installed.path(f"{PREFIX}/share/locale/{language}/LC_MESSAGES/linda.mo").is_file()
 	assert os.access(installed.path(f"{PREFIX}/bin/linda"), os.X_OK)
 	for name, built in builtFiles().items():
 		path = installed.path(f"{installed.libDir}/linda/{name}")
@@ -157,11 +160,9 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	for relative in (
 		"linda.py",
 		"linuxPlatform/installPaths.py",
-		"locale/pl/LC_MESSAGES/nvda.mo",
 		"locale/pl/cldr.dic",
 		"locale/pl/symbols.dic",
 		"locale/pt_PT/cldr.dic",
-		"locale/sq/LC_MESSAGES/nvda.mo",
 		"waves/start.wav",
 		"linuxPlatform/soundThemes/onj/start.wav",
 		"linuxPlatform/soundThemes/onj/browseMode.wav",
@@ -217,6 +218,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 	assert values == {
 		"LINDA_DATA_DIRS": f"{PREFIX}/share/linda",
 		"LINDA_DOC_DIR": f"{PREFIX}/share/doc/linda",
+		"LINDA_LOCALE_DIR": f"{PREFIX}/share/locale",
 		"LINDA_BINDIR": f"{PREFIX}/bin",
 		"LINDA_VBUF_LIB": f"{installed.libDir}/linda/libnvdaVbuf.so",
 		"LINDA_VBUF_ENGINE": f"{installed.libDir}/linda/libbre_vbuf.so",
@@ -245,7 +247,7 @@ def installedEnvironment(installed: Installed) -> dict[str, str]:
 	}
 	for name in ("LINDA_VBUF_LIB", "LINDA_VBUF_ENGINE", "LINDA_PWSINK_LIB"):
 		environment[name] = str(installed.path(values[name]))
-	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR"):
+	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR", "LINDA_LOCALE_DIR"):
 		environment[name] = str(installed.path(values[name]))
 	return environment
 

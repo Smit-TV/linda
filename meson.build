@@ -17,6 +17,7 @@ prefix = get_option('prefix')
 pkglibdir = prefix / get_option('libdir') / 'linda'
 appdir = prefix / get_option('datadir') / 'linda'
 docsdir = prefix / get_option('datadir') / 'doc' / 'linda'
+localedir = prefix / get_option('localedir')
 libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 # The key capture helper, a system service of its own that nothing in this build starts. It is
 # private to Linda, as the libraries are, and goes beside them.
@@ -237,7 +238,7 @@ print("; ".join(missing))
   dependency('atspi-2')
   icu = dependency('icu-uc')
   louis = dependency('liblouis')
-  find_program('msgfmt')
+  msgfmt = find_program('msgfmt')
 
   # NVDA's CLDR dictionaries: copied from nvda-cldr's generated tree, as NVDA ships them, or generated
   # by tools/cldrDictionaries.py from the CLDR data the distribution packages.
@@ -317,6 +318,7 @@ print("; ".join(missing))
   })
   install_config.set_quoted('DATA_DIR', appdir)
   install_config.set_quoted('DOC_DIR', docsdir)
+  install_config.set_quoted('LOCALE_DIR', localedir)
   install_config.set_quoted('BINDIR', prefix / get_option('bindir'))
   if get_option('wine_bridge')
     install_config.set_quoted('WINE_DIR', wine_dir)
@@ -369,7 +371,7 @@ print("; ".join(missing))
     'LINDA_TEST_APP_DIR': src / 'source',
     'LINDA_BUILD_CONFIG_DIR': meson.current_build_dir(),
     'LINDA_DATA_DIRS': (src / 'source') + ':' + src,
-    'LINDA_LOCALE_DIR': artefacts / 'locale',
+    'LINDA_LOCALE_DIR': meson.current_build_dir() / 'source' / 'locale',
     'LINDA_CLDR_DIR': artefacts / 'locale',
     'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
@@ -400,20 +402,20 @@ print("; ".join(missing))
     # Tests rebuild processes, launch private desktops and check timing in those sessions.
     test('Python unit tests', rig,
       args: [python.full_path(), files('tests/linux/rununittests.py')], env: build_env,
-      depends: [built_artefacts] + native_targets, workdir: src, suite: 'linux-unit',
+      depends: [built_artefacts] + native_targets + catalogues, workdir: src, suite: 'linux-unit',
       is_parallel: false, timeout: 300,
     )
     has_pytest = run_command(python, '-c', 'import pytest', check: false).returncode() == 0
     if has_pytest
       test('Linux harness', rig,
         args: [python.full_path(), '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
-        env: build_env, depends: [built_artefacts] + native_targets,
+        env: build_env, depends: [built_artefacts] + native_targets + catalogues,
         workdir: src, suite: 'linux-rig', is_parallel: false, timeout: 300,
       )
       if prebuilt == ''
         test('PipeWire playback', rig,
           args: [python.full_path(), '-m', 'pytest', '-q', 'tests/linux/test_pipewireSink.py::test_everyFormatIsHeardAtItsLevel'],
-          env: build_env, depends: [built_artefacts, pwmon] + native_targets,
+          env: build_env, depends: [built_artefacts, pwmon] + native_targets + catalogues,
           workdir: src, suite: 'linux-audio', is_parallel: false, timeout: 180,
         )
       endif

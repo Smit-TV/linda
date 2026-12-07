@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Produces what NVDA's Windows build would have produced and Linux needs: the compiled catalogues,
-the CLDR dictionaries, and the user guide, commands
+"""Produces Linda's CLDR dictionaries and user guide, commands
 quick reference and change log as HTML. Safe to run repeatedly: a second run changes nothing.
 
 With no arguments, inside the dev shell, it writes them into the tree, where the tests run from,
@@ -74,30 +73,6 @@ def writeIfDifferent(source: Path, target: Path) -> bool:
 	shutil.copyfile(source, temp)
 	temp.replace(target)
 	return True
-
-
-def buildCatalogues(outLocaleDir: Path) -> tuple[int, int]:
-	# Compiled by hand rather than by glob on LC_MESSAGES because the Albanian
-	# source is NVDA.po, and Linux gettext only finds a lower case nvda.mo.
-	built = total = 0
-	for po in sorted(sourceLocaleDir.glob("*/LC_MESSAGES/*.po")):
-		if po.name.lower() != "nvda.po":
-			continue
-		total += 1
-		mo = outLocaleDir / po.relative_to(sourceLocaleDir).with_name("nvda.mo")
-		if mo.is_file() and mo.stat().st_mtime >= po.stat().st_mtime:
-			continue
-		mo.parent.mkdir(parents=True, exist_ok=True)
-		temp = mo.with_name("nvda.mo.tmp")
-		result = subprocess.run(
-			["msgfmt", "-o", str(temp), str(po)], capture_output=True, text=True, check=False
-		)
-		if result.returncode != 0:
-			temp.unlink(missing_ok=True)
-			fail(f"msgfmt failed on {po.relative_to(root)}: {result.stderr.strip()}")
-		temp.replace(mo)
-		built += 1
-	return built, total
 
 
 def copyCldr(cldrDir: Path, outLocaleDir: Path) -> tuple[int, int]:
@@ -320,11 +295,7 @@ def main() -> None:
 		cldrDir = checkedDir(cldrCheckout, "a CLDR input (--cldr-dir or --cldr-annotations)", hint)
 	else:
 		cldrDir = checkedDir(cldrAnnotations, "--cldr-annotations or LINDA_CLDR_ANNOTATIONS_DIR", hint)
-	if shutil.which("msgfmt") is None:
-		fail("msgfmt is not on PATH; it comes with gettext")
 	out = args.out.resolve() if args.out else root / "source"
-	built, total = buildCatalogues(out / "locale")
-	print(f"catalogues: {built} compiled, {total - built} already current")
 	if cldrAnnotations is None:
 		copied, total = copyCldr(cldrDir, out / "locale")
 	else:

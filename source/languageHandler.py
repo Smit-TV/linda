@@ -112,7 +112,7 @@ def listNVDALocales() -> list[str]:
 	locales = [
 		x
 		for x in os.listdir(localesDir)
-		if os.path.isfile(os.path.join(localesDir, x, "LC_MESSAGES", "nvda.mo"))
+		if os.path.isfile(os.path.join(localesDir, x, "LC_MESSAGES", "linda.mo"))
 	]
 	if "en" not in locales:
 		locales.append("en")
