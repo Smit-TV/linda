@@ -103,6 +103,7 @@ let
   # git flake, the flake's source holds only tracked files, so nothing generated in the checkout comes
   # in.
   librarySources = [
+    ../engine/meson.build
     ../engine/Cargo.toml
     ../engine/Cargo.lock
     ../engine/crates

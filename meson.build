@@ -50,6 +50,7 @@ else
   add_languages('cpp', native: false, required: true)
   dependency('libpipewire-0.3')
   cargo = find_program('cargo')
+  subdir('engine')
 
   # Virtual buffer storage with the C interface in engine/vbuf. compat/ comes first on the
   # include path, so that its log.h stands in for common/log.h.
@@ -78,7 +79,7 @@ else
     output: ['libpwsink.so', 'libbre_vbuf.so'] + helpers,
     command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
     console: true,
-    build_always_stale: true,
+    depend_files: cargo_sources,
     build_by_default: true,
     install: true,
     install_dir: pkglibdir,
@@ -100,7 +101,8 @@ else
       '--pwmon', vendor_args, cargo, cargo_target, '@OUTDIR@',
     ],
     console: true,
-    build_always_stale: true,
+    depend_files: cargo_sources,
+    depends: engine,
     build_by_default: get_option('program') and fs.is_file(src / 'tests/linux/rig'),
   )
 endif
