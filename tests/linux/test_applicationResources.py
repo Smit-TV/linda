@@ -41,6 +41,19 @@ class ResourcePathsTest(unittest.TestCase):
 				)
 				self.assertIsNone(applicationResources.documentationPath("changes", "en"))
 
+	def test_cldrUsesOnlyTheConfiguredRoot(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			root = Path(temporary)
+			with patch.dict(os.environ, {"LINDA_CLDR_DIR": temporary}):
+				self.assertEqual(applicationResources.cldrDictionaries(), {})
+				(root / "pt_pt").mkdir()
+				(root / "pt_pt" / "cldr.dic").touch()
+				self.assertEqual(
+					applicationResources.cldrDictionaries(), {"pt_PT": str(root / "pt_pt" / "cldr.dic")}
+				)
+				(root / "en.dic").touch()
+				self.assertEqual(applicationResources.cldrDictionaries(), {"en": str(root / "en.dic")})
+
 
 if __name__ == "__main__":
 	unittest.main()

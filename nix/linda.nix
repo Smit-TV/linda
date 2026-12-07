@@ -115,6 +115,7 @@ let
     ../linux
     ../user_docs
     ../tools/build-artifacts
+    ../tools/cldrDictionaries.py
     ../tools/install-tree
   ];
 in

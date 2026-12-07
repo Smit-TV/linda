@@ -160,9 +160,9 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	for relative in (
 		"linda.py",
 		"linuxPlatform/installPaths.py",
-		"locale/pl/cldr.dic",
+		"cldr/pl.dic",
 		"locale/pl/symbols.dic",
-		"locale/pt_PT/cldr.dic",
+		"cldr/pt_PT.dic",
 		"waves/start.wav",
 		"linuxPlatform/soundThemes/onj/start.wav",
 		"linuxPlatform/soundThemes/onj/browseMode.wav",
@@ -219,6 +219,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_DATA_DIRS": f"{PREFIX}/share/linda",
 		"LINDA_DOC_DIR": f"{PREFIX}/share/doc/linda",
 		"LINDA_LOCALE_DIR": f"{PREFIX}/share/locale",
+		"LINDA_CLDR_DIR": f"{PREFIX}/share/linda/cldr",
 		"LINDA_BINDIR": f"{PREFIX}/bin",
 		"LINDA_VBUF_LIB": f"{installed.libDir}/linda/libnvdaVbuf.so",
 		"LINDA_VBUF_ENGINE": f"{installed.libDir}/linda/libbre_vbuf.so",
@@ -247,7 +248,7 @@ def installedEnvironment(installed: Installed) -> dict[str, str]:
 	}
 	for name in ("LINDA_VBUF_LIB", "LINDA_VBUF_ENGINE", "LINDA_PWSINK_LIB"):
 		environment[name] = str(installed.path(values[name]))
-	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR", "LINDA_LOCALE_DIR"):
+	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR"):
 		environment[name] = str(installed.path(values[name]))
 	return environment
 
@@ -449,9 +450,9 @@ def test_dictionariesAreGeneratedFromTheDistributionsCldr(tmp_path: Path):
 		check=False,
 	)
 	assert done.returncode == 0, done.stderr
-	locale = build / "artefacts" / "locale"
+	locale = build / "linux" / "cldr"
 	for built, made in (("en", "en"), ("pl", "pl"), ("pt_PT", "pt_pt"), ("zh_CN", "zh_cn")):
-		path = locale / built / "cldr.dic"
+		path = locale / f"{built}.dic"
 		assert path.read_bytes() == (generated / made / "cldr.dic").read_bytes(), path
 
 

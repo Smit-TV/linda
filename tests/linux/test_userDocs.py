@@ -117,8 +117,6 @@ def test_nvdasMarkdownAndXliffAreUntouched():
 def test_buildIntoADirectoryAsMesonDoesAndAgainChangesNothing(tmp_path: Path):
 	harness.requireRig()
 	arguments = (
-		"--out",
-		str(tmp_path / "artefacts"),
 		"--docs-out",
 		str(tmp_path / "docs"),
 		"--doc-languages",

@@ -7,15 +7,9 @@ import shutil
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("appDir", type=Path)
-parser.add_argument("artefactsDir", type=Path)
 parser.add_argument("docsDir", type=Path)
 parser.add_argument("builtDocsDir", type=Path)
 args = parser.parse_args()
 destdir = os.environ.get("DESTDIR")
-app = Path(destdir + str(args.appDir)) if destdir else args.appDir
 docs = Path(destdir + str(args.docsDir)) if destdir else args.docsDir
-shutil.copytree(
-	args.artefactsDir / "locale", app / "locale", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.mo")
-)
 shutil.copytree(args.builtDocsDir, docs, dirs_exist_ok=True)

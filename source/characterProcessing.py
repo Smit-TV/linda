@@ -818,15 +818,16 @@ class SymbolDictionaryDefinition:
 
 	def _initSymbols(self, locale: str) -> SpeechSymbols:
 		raiseOnError = self.source != _SymbolDefinitionSource.USER
-		symbols = SpeechSymbols(self.path.format(locale=locale))
-		if locale not in self.availableLocales:
+		path = self.availableLocales.get(locale)
+		symbols = SpeechSymbols(path or self.path.format(locale=locale))
+		if path is None:
 			msg = f"No {self.name!r} data for locale {locale!r}"
 			if raiseOnError:
 				raise FileNotFoundError(msg)
 			log.debug(msg)
 		else:
 			try:
-				symbols.load(self.path.format(locale=locale), self.allowComplexSymbols)
+				symbols.load(path, self.allowComplexSymbols)
 			except OSError:
 				if raiseOnError:
 					raise
@@ -836,6 +837,8 @@ class SymbolDictionaryDefinition:
 	@cached_property
 	def availableLocales(self) -> dict[str, str]:
 		"""Gets dictionary paths for all available locales."""
+		if self.source == _SymbolDefinitionSource.BUILTIN and self.name == "cldr":
+			return applicationResources.cldrDictionaries()
 		prefix, suffix = self.path.split("{locale}", 1)
 		pattern = f"{prefix}*{suffix}"
 		paths = glob.glob(pattern)
@@ -883,7 +886,7 @@ def _addSymbolDefinitions():
 	_symbolDictionaryDefinitions.append(
 		SymbolDictionaryDefinition(
 			name="cldr",
-			path=os.path.join(applicationResources.cldrDir(), "{locale}", "cldr.dic"),
+			path=os.path.join(applicationResources.dataPath("locale"), "{locale}", "cldr.dic"),
 			source=_SymbolDefinitionSource.BUILTIN,
 			# Translators: The name of a symbols dictionary with data from the unicode CLDR.
 			displayName=_("Unicode Consortium data (including emoji)"),

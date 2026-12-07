@@ -31,8 +31,17 @@ def gettextDir() -> str:
 	return str(_root("LINDA_LOCALE_DIR", _applicationDir / "locale"))
 
 
-def cldrDir() -> str:
-	return str(_root("LINDA_CLDR_DIR", _applicationDir / "locale"))
+def cldrDictionaries() -> dict[str, str]:
+	"""Map locales to dictionaries in the configured CLDR directory."""
+	root = _root("LINDA_CLDR_DIR", _applicationDir / "locale")
+	flat = {path.stem: str(path) for path in root.glob("*.dic")}
+	if flat:
+		return flat
+	canonical = {path.name.lower(): path.name for path in Path(dataPath("locale")).iterdir() if path.is_dir()}
+	return {
+		canonical.get(path.parent.name.lower(), path.parent.name): str(path)
+		for path in root.glob("*/cldr.dic")
+	}
 
 
 def documentationPath(name: str, language: str | None = None) -> str | None:

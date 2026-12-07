@@ -577,7 +577,8 @@ def test_mesonUsesCheckoutAndBuildOutputs():
 	assert harness.SOURCE == harness.ROOT / "source"
 	assert (harness.SOURCE / "linda.py").is_file()
 	assert (Path(os.environ["LINDA_BUILD_CONFIG_DIR"]) / "installPaths.py").is_file()
-	assert (Path(os.environ["LINDA_CLDR_DIR"]) / "en/cldr.dic").is_file()
+	cldr = Path(os.environ["LINDA_CLDR_DIR"])
+	assert (cldr / "en.dic").is_file() or (cldr / "en/cldr.dic").is_file()
 	assert (Path(os.environ["LINDA_DOC_DIR"]) / "en/userGuide.html").is_file()
 
 

@@ -248,12 +248,11 @@ print("; ".join(missing))
     if not fs.is_dir(cldr / 'locale')
       error('-Dcldr_data names @0@, which is not a checkout of nvaccess/nvda-cldr\'s main-out branch: it holds no locale/LANG/cldr.dic'.format(cldr))
     endif
-    cldr_arguments = ['--cldr-dir', cldr]
-  elif fs.is_dir(cldr_annotations / 'annotations') and fs.is_dir(cldr_annotations / 'annotationsDerived')
-    cldr_arguments = ['--cldr-annotations', cldr_annotations]
-  else
+  elif not (fs.is_dir(cldr_annotations / 'annotations') and fs.is_dir(cldr_annotations / 'annotationsDerived'))
     error('@0@ holds no CLDR annotations to generate the symbol dictionaries from; install them (Debian\'s unicode-cldr-core, Fedora\'s cldr-emoji-annotation, Arch\'s unicode-cldr) and name their common directory with -Dcldr_annotations, or name a checkout of nvaccess/nvda-cldr\'s main-out branch with -Dcldr_data'.format(cldr_annotations))
   endif
+  subdir('linux/cldr')
+
   tables = get_option('louis_tables')
   if tables == ''
     tables = louis.get_variable(pkgconfig: 'tablesdir')
@@ -319,6 +318,7 @@ print("; ".join(missing))
   install_config.set_quoted('DATA_DIR', appdir)
   install_config.set_quoted('DOC_DIR', docsdir)
   install_config.set_quoted('LOCALE_DIR', localedir)
+  install_config.set_quoted('CLDR_DIR', cldr_install_dir)
   install_config.set_quoted('BINDIR', prefix / get_option('bindir'))
   if get_option('wine_bridge')
     install_config.set_quoted('WINE_DIR', wine_dir)
@@ -335,16 +335,13 @@ print("; ".join(missing))
 
   # The user guide, the commands quick reference and the change log go beside the program's folder,
   # where NVDA looks for them when it runs from source.
-  artefacts = meson.current_build_dir() / 'artefacts'
   docs = meson.current_build_dir() / 'user_docs'
   built_artefacts = custom_target('artefacts',
     output: 'artefacts.stamp',
     command: [
       python, src / 'tools' / 'build-artifacts',
-      '--out', artefacts,
       '--docs-out', docs,
       '--doc-languages', get_option('doc_languages'),
-      cldr_arguments,
       '--stamp', '@OUTPUT@',
     ],
     build_always_stale: true,
@@ -352,7 +349,7 @@ print("; ".join(missing))
   )
   subdir('source')
   install_data('linux/testHooks.py', install_dir: appdir / 'linuxPlatform', install_tag: 'runtime')
-  meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts, docsdir, docs,
+  meson.add_install_script(python, src / 'tools' / 'install-tree', docsdir, docs,
     install_tag: 'runtime',
   )
 
@@ -372,7 +369,7 @@ print("; ".join(missing))
     'LINDA_BUILD_CONFIG_DIR': meson.current_build_dir(),
     'LINDA_DATA_DIRS': (src / 'source') + ':' + src,
     'LINDA_LOCALE_DIR': meson.current_build_dir() / 'source' / 'locale',
-    'LINDA_CLDR_DIR': artefacts / 'locale',
+    'LINDA_CLDR_DIR': cldr_build_dir,
     'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
     'LINDA_VBUF_LIB': vbuf_path,
@@ -402,20 +399,20 @@ print("; ".join(missing))
     # Tests rebuild processes, launch private desktops and check timing in those sessions.
     test('Python unit tests', rig,
       args: [python.full_path(), files('tests/linux/rununittests.py')], env: build_env,
-      depends: [built_artefacts] + native_targets + catalogues, workdir: src, suite: 'linux-unit',
+      depends: [built_artefacts] + native_targets + catalogues + cldr_targets, workdir: src, suite: 'linux-unit',
       is_parallel: false, timeout: 300,
     )
     has_pytest = run_command(python, '-c', 'import pytest', check: false).returncode() == 0
     if has_pytest
       test('Linux harness', rig,
         args: [python.full_path(), '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
-        env: build_env, depends: [built_artefacts] + native_targets + catalogues,
+        env: build_env, depends: [built_artefacts] + native_targets + catalogues + cldr_targets,
         workdir: src, suite: 'linux-rig', is_parallel: false, timeout: 300,
       )
       if prebuilt == ''
         test('PipeWire playback', rig,
           args: [python.full_path(), '-m', 'pytest', '-q', 'tests/linux/test_pipewireSink.py::test_everyFormatIsHeardAtItsLevel'],
-          env: build_env, depends: [built_artefacts, pwmon] + native_targets + catalogues,
+          env: build_env, depends: [built_artefacts, pwmon] + native_targets + catalogues + cldr_targets,
           workdir: src, suite: 'linux-audio', is_parallel: false, timeout: 180,
         )
       endif
