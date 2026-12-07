@@ -10,13 +10,18 @@ _applicationDir = Path(__file__).resolve().parent
 
 def _root(variable: str, default: Path) -> Path:
 	value = installSettings.get(variable)
-	return Path(value) if value else default
+	if value is None:
+		return default
+	root = Path(value)
+	if not root.is_absolute():
+		raise ValueError(f"{variable} must name an absolute directory: {value!r}")
+	return root
 
 
 def dataPath(*parts: str) -> str:
 	"""Return a path to an application data file or directory."""
 	searchPath = installSettings.get("LINDA_DATA_DIRS")
-	roots = [Path(root) for root in searchPath.split(os.pathsep)] if searchPath else [_applicationDir]
+	roots = [_applicationDir] if searchPath is None else [Path(root) for root in searchPath.split(os.pathsep)]
 	searched = []
 	for root in roots:
 		if root.is_absolute():

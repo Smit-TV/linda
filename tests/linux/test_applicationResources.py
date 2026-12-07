@@ -24,6 +24,8 @@ class ResourcePathsTest(unittest.TestCase):
 				self.assertEqual(applicationResources.dataPath("asset"), str(second / "asset"))
 				with self.assertRaisesRegex(FileNotFoundError, "missing.*first.*second"):
 					applicationResources.dataPath("missing")
+		with patch.dict(os.environ, {"LINDA_DATA_DIRS": ""}), self.assertRaises(FileNotFoundError):
+			applicationResources.dataPath("message.html")
 
 	def test_documentationFallsBackWithinTheSelectedRoot(self):
 		with tempfile.TemporaryDirectory() as temporary:
@@ -40,6 +42,11 @@ class ResourcePathsTest(unittest.TestCase):
 					applicationResources.documentationPath("userGuide", "es"), str(root / "en/userGuide.html")
 				)
 				self.assertIsNone(applicationResources.documentationPath("changes", "en"))
+		with (
+			patch.dict(os.environ, {"LINDA_DOC_DIR": "relative"}),
+			self.assertRaisesRegex(ValueError, "LINDA_DOC_DIR.*absolute"),
+		):
+			applicationResources.documentationPath("userGuide", "en")
 
 	def test_cldrUsesOnlyTheConfiguredRoot(self):
 		with tempfile.TemporaryDirectory() as temporary:
