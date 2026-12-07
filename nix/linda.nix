@@ -50,7 +50,6 @@ let
   # Each program installed, with the arguments its launcher puts before the caller's.
   programs = {
     linda = [ ];
-    linda-say = [ "say" ];
   };
 
   # A caller's values for these would load code from outside the package into

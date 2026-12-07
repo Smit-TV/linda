@@ -208,13 +208,7 @@
               null;
         in
         {
-          apps =
-            {
-              default = app "linda" "Start Linda";
-            }
-            // lib.optionalAttrs (linda.programs ? linda-say) {
-              say = app "linda-say" "Speak a sentence through Linda's speech and audio, then exit";
-            };
+          apps.default = app "linda" "Start Linda";
 
           packages = {
             default = linda;

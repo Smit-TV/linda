@@ -418,18 +418,16 @@ print("; ".join(missing))
   install_data('linux/linda.desktop', install_dir: get_option('datadir') / 'applications')
   install_data('linux/linda-mime.xml', install_dir: get_option('datadir') / 'mime' / 'packages')
   install_data('linux/io.github.mudb0y.linda.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
-  install_man('linux/linda.1', 'linux/linda-say.1')
+  install_man('linux/linda.1')
 
-  foreach name, arguments : {'linda': '', 'linda-say': ' say'}
-    configure_file(
-      input: 'linux/launcher.in',
-      output: name,
-      configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir, 'ARGUMENTS': arguments},
-      install: true,
-      install_dir: get_option('bindir'),
-      install_mode: 'rwxr-xr-x',
-    )
-  endforeach
+  configure_file(
+    input: 'linux/launcher.in',
+    output: 'linda',
+    configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir},
+    install: true,
+    install_dir: get_option('bindir'),
+    install_mode: 'rwxr-xr-x',
+  )
 endif
 
 ruff = find_program('ruff', required: false)

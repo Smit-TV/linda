@@ -132,14 +132,12 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 	"""Every file outside the Python tree, by name, and the Python tree with what the build made."""
 	expected = {
 		f"{PREFIX}/bin/linda",
-		f"{PREFIX}/bin/linda-say",
 		f"{PREFIX}/share/linda/copying.txt",
 		f"{PREFIX}/share/licenses/linda/copying.txt",
 		f"{PREFIX}/share/applications/linda.desktop",
 		f"{PREFIX}/share/mime/packages/linda-mime.xml",
 		f"{PREFIX}/share/metainfo/io.github.mudb0y.linda.metainfo.xml",
 		f"{PREFIX}/share/man/man1/linda.1",
-		f"{PREFIX}/share/man/man1/linda-say.1",
 		*(f"{installed.libDir}/linda/{name}" for name in builtFiles()),
 	}
 	found = set()
@@ -150,8 +148,7 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 			names.remove("user_docs")
 		found.update("/" + str((Path(directory) / name).relative_to(installed.destDir)) for name in files)
 	assert found == expected
-	for name in ("linda", "linda-say"):
-		assert os.access(installed.path(f"{PREFIX}/bin/{name}"), os.X_OK), name
+	assert os.access(installed.path(f"{PREFIX}/bin/linda"), os.X_OK)
 	for name, built in builtFiles().items():
 		path = installed.path(f"{installed.libDir}/linda/{name}")
 		assert not path.is_symlink() and path.read_bytes() == built.read_bytes(), name
@@ -223,15 +220,14 @@ def test_everyModuleIsCompiledForTheInstalledPath(installed: Installed):
 
 def test_launchersStartPythonOnTheInstalledProgram(installed: Installed):
 	python = os.path.realpath(shutil.which("python3.13"))
-	for name, arguments in (("linda", ""), ("linda-say", " say")):
-		text = installed.path(f"{PREFIX}/bin/{name}").read_text(encoding="utf-8")
-		lines = text.splitlines()
-		assert lines[0] == "#!/bin/sh", text
-		match = re.fullmatch(r"exec '([^']+)' -I -B '([^']+)'(.*) \"\$@\"", lines[1])
-		assert match and len(lines) == 2, text
-		assert os.path.realpath(match[1]) == python, text
-		assert match[2] == f"{PREFIX}/share/linda/source/linda.py", text
-		assert match[3] == arguments, text
+	text = installed.path(f"{PREFIX}/bin/linda").read_text(encoding="utf-8")
+	lines = text.splitlines()
+	assert lines[0] == "#!/bin/sh", text
+	match = re.fullmatch(r"exec '([^']+)' -I -B '([^']+)'(.*) \"\$@\"", lines[1])
+	assert match and len(lines) == 2, text
+	assert os.path.realpath(match[1]) == python, text
+	assert match[2] == f"{PREFIX}/share/linda/source/linda.py", text
+	assert match[3] == "", text
 
 
 def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
@@ -340,7 +336,7 @@ def test_installedSayIsHeardThroughPipewire(installed: Installed, pipewire: Pipe
 	monitor = pipewire.monitor()
 	started = time.monotonic_ns()
 	done = subprocess.run(
-		[*launcher(installed, "linda-say", tmp_path), "--factory", "--synth", "espeak", "Linda, installed."],
+		[*launcher(installed, "linda", tmp_path), "say", "--factory", "--synth", "espeak", "Linda, installed."],
 		env=installedEnvironment(installed),
 		capture_output=True,
 		text=True,
@@ -548,10 +544,9 @@ def test_desktopEntryAndMetadataSayWhatLindaIs(installed: Installed):
 
 
 def test_manualPagesNameEveryOptionTheHelpDoes(installed: Installed, tmp_path: Path):
-	"""Each option linda --help and linda say --help name is in the manual page for it."""
+	"""Every screen-reader option is in its manual page."""
 	environment = installedEnvironment(installed)
-	for page, arguments in (("linda.1", ["--help"]), ("linda-say.1", ["say", "--help"])):
-		name = "linda" if page == "linda.1" else "linda-say"
+	for page, arguments in (("linda.1", ["--help"]),):
 		shown = subprocess.run(
 			[*launcher(installed, "linda", tmp_path), *arguments],
 			env=environment,
@@ -566,7 +561,7 @@ def test_manualPagesNameEveryOptionTheHelpDoes(installed: Installed, tmp_path: P
 		manual = (
 			installed.path(f"{PREFIX}/share/man/man1/{page}").read_text(encoding="utf-8").replace("\\-", "-")
 		)
-		assert manual.startswith(f".TH {name.upper()} 1 "), manual[:80]
+		assert manual.startswith(".TH LINDA 1 "), manual[:80]
 		# NVDA's help mentions --loglevel in passing, a spelling no option has.
 		missing = sorted(option for option in options - {"--loglevel"} if option not in manual)
 		assert not missing, (page, missing)
