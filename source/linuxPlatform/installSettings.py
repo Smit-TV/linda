@@ -28,3 +28,8 @@ def get(variable: str) -> str | None:
 	if variable in os.environ:
 		return os.environ[variable]
 	return _installed.get(variable)
+
+
+def getInstalled(variable: str) -> str | None:
+	"""Return the installation value when running from an installed application."""
+	return _installed.get(variable) if _configDir is None else None
