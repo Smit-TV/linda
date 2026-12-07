@@ -133,7 +133,9 @@ if get_option('wine_bridge')
       if not fs.is_file(prebuilt_wine / 'bin' / name)
         error('-Dprebuilt_wine names @0@, which holds no bin/@1@'.format(prebuilt_wine, name))
       endif
-      install_data(prebuilt_wine / 'bin' / name, install_dir: wine_dir / 'bin', install_mode: 'rwxr-xr-x')
+      install_data(prebuilt_wine / 'bin' / name,
+        install_dir: wine_dir / 'bin', install_mode: 'rwxr-xr-x', install_tag: 'wine',
+      )
     endforeach
     foreach archdir : ['bin64', 'bin32']
       if not fs.is_file(prebuilt_wine / archdir / 'nvdaControllerClient.dll')
@@ -143,6 +145,7 @@ if get_option('wine_bridge')
         prebuilt_wine / archdir / 'nvdaControllerClient.dll',
         install_dir: wine_dir / archdir,
         install_mode: 'rwxr-xr-x',
+        install_tag: 'wine',
       )
     endforeach
   else
