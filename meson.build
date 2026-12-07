@@ -112,6 +112,7 @@ else
 endif
 
 wine_dir = pkglibdir / 'wine'
+wine_dev_dir = ''
 wine_bin_files = [
   'nvdaControllerClient64.dll',
   'nvdaControllerClient32.dll',
@@ -127,6 +128,7 @@ wine_bin_files = [
 if get_option('wine_bridge')
   prebuilt_wine = get_option('prebuilt_wine')
   if prebuilt_wine != ''
+    wine_dev_dir = prebuilt_wine
     foreach name : wine_bin_files
       if not fs.is_file(prebuilt_wine / 'bin' / name)
         error('-Dprebuilt_wine names @0@, which holds no bin/@1@'.format(prebuilt_wine, name))
@@ -149,6 +151,7 @@ if get_option('wine_bridge')
     find_program('i686-w64-mingw32-gcc')
     find_program('widl')
     wine_build = meson.current_build_dir() / 'wine'
+    wine_dev_dir = wine_build
     custom_target('wine-bridge',
       output: wine_bin_files,
       command: [
@@ -380,6 +383,9 @@ print("; ".join(missing))
     'LINDA_LIBLOUIS_VERSION': louis.version(),
     'LINDA_LOUIS_LIB_DIR': louis_lib_dir,
   })
+  if wine_dev_dir != ''
+    build_env.set('LINDA_WINE_DIR', wine_dev_dir)
+  endif
   if prebuilt == ''
     build_env.set('LINDA_PWMON', pwmon.full_path())
   endif

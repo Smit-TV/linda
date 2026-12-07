@@ -13,6 +13,7 @@ directories = [
 ]
 for name in (
 	"LINDA_LIB_DIR",
+	"LINDA_WINE_DIR",
 	"LINDA_TEST_KEYD",
 	"LINDA_DOC_DIR",
 	"LINDA_LOCALE_DIR",
