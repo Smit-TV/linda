@@ -338,7 +338,7 @@ print("; ".join(missing))
   built_artefacts = custom_target('artefacts',
     output: 'artefacts.stamp',
     command: [
-      python, src / 'tools' / 'build-artifacts',
+      python, '-B', src / 'tools' / 'build-artifacts',
       '--docs-out', docs,
       '--doc-languages', get_option('doc_languages'),
       '--stamp', '@OUTPUT@',

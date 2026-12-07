@@ -143,6 +143,7 @@ def buildDoc(lang: str, docType: str, source: Path, outLangDir: Path, substituti
 			runQuietly(
 				[
 					sys.executable,
+					"-B",
 					str(Path(__file__).resolve()),
 					"--xliff-to-markdown",
 					str(source),
@@ -161,7 +162,17 @@ def buildDoc(lang: str, docType: str, source: Path, outLangDir: Path, substituti
 		for page in pages:
 			html = Path(work) / f"{page}.html"
 			runQuietly(
-				[sys.executable, "source/md2html.py", "-l", lang, "-t", page, str(substituted), str(html)],
+				[
+					sys.executable,
+					"-B",
+					"source/md2html.py",
+					"-l",
+					lang,
+					"-t",
+					page,
+					str(substituted),
+					str(html),
+				],
 				f"md2html on {lang}/{page}",
 			)
 			content = html.read_text(encoding="utf-8")
