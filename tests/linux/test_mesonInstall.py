@@ -221,9 +221,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_LOCALE_DIR": f"{PREFIX}/share/locale",
 		"LINDA_CLDR_DIR": f"{PREFIX}/share/linda/cldr",
 		"LINDA_BINDIR": f"{PREFIX}/bin",
-		"LINDA_VBUF_LIB": f"{installed.libDir}/linda/libnvdaVbuf.so",
-		"LINDA_VBUF_ENGINE": f"{installed.libDir}/linda/libbre_vbuf.so",
-		"LINDA_PWSINK_LIB": f"{installed.libDir}/linda/libpwsink.so",
+		"LINDA_LIB_DIR": f"{installed.libDir}/linda",
 		"LINDA_AUDIO_SINK": "pipewire",
 		"LINDA_ESPEAK_LIB": os.environ["LINDA_ESPEAK_LIB"],
 		"LINDA_ESPEAK_DATA_DIR": os.environ["LINDA_ESPEAK_DATA_DIR"],
@@ -242,12 +240,11 @@ def installedEnvironment(installed: Installed) -> dict[str, str]:
 	environment = {
 		name: value
 		for name, value in os.environ.items()
-		if name not in values
+		if name not in values and name not in LIBRARIES.values()
 		and name not in ("LINDA_BUILD_CONFIG_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR")
 		and name not in ("LINDA_TEST_HOOKS_DIR", "LINDA_AUDIO_CAPTURE_DIR")
 	}
-	for name in ("LINDA_VBUF_LIB", "LINDA_VBUF_ENGINE", "LINDA_PWSINK_LIB"):
-		environment[name] = str(installed.path(values[name]))
+	environment["LINDA_LIB_DIR"] = str(installed.path(values["LINDA_LIB_DIR"]))
 	for name in ("LINDA_DATA_DIRS", "LINDA_DOC_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR"):
 		environment[name] = str(installed.path(values[name]))
 	return environment

@@ -76,9 +76,7 @@ let
   installedPaths =
     runtimeEnv
     // {
-      LINDA_VBUF_LIB = "${libDir}/libnvdaVbuf.so";
-      LINDA_VBUF_ENGINE = "${libDir}/libbre_vbuf.so";
-      LINDA_PWSINK_LIB = "${libDir}/libpwsink.so";
+      LINDA_LIB_DIR = libDir;
       LINDA_AUDIO_SINK = "pipewire";
     }
     // lib.optionalAttrs (!librariesOnly && wineBridge != null) {

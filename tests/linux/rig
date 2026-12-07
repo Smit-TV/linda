@@ -538,6 +538,13 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Library fixture scripts also run the bindings on their own, without Linda's configuration.
+if [ -n "${LINDA_LIB_DIR:-}" ]; then
+	export LINDA_VBUF_LIB="${LINDA_VBUF_LIB-$LINDA_LIB_DIR/libnvdaVbuf.so}"
+	export LINDA_VBUF_ENGINE="${LINDA_VBUF_ENGINE-$LINDA_LIB_DIR/libbre_vbuf.so}"
+	export LINDA_PWSINK_LIB="${LINDA_PWSINK_LIB-$LINDA_LIB_DIR/libpwsink.so}"
+fi
+
 # The sandbox's whole environment. Starting from nothing rather than from
 # the caller's: a desktop session exports dozens of variables that make
 # programs load its modules, start its services and read its settings.

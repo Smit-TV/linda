@@ -45,9 +45,6 @@ if prebuilt != ''
     endif
     install_data(prebuilt / name, install_dir: pkglibdir, install_mode: 'rwxr-xr-x')
   endforeach
-  vbuf_path = prebuilt / 'libnvdaVbuf.so'
-  pwsink_path = prebuilt / 'libpwsink.so'
-  engine_path = prebuilt / 'libbre_vbuf.so'
 else
   add_languages('cpp', native: false, required: true)
   dependency('libpipewire-0.3')
@@ -88,9 +85,6 @@ else
     install_mode: 'rwxr-xr-x',
   )
   native_targets = [vbuf, engine]
-  vbuf_path = vbuf.full_path()
-  pwsink_path = engine[0].full_path()
-  engine_path = engine[1].full_path()
   test('engine core', python,
     args: [src / 'tools' / 'cargo-libraries', '--test', vendor_args, cargo.full_path(), cargo_target],
     suite: 'engine',
@@ -305,9 +299,6 @@ print("; ".join(missing))
   endif
 
   install_config = configuration_data({
-    'VBUF_LIB': pkglibdir / 'libnvdaVbuf.so',
-    'VBUF_ENGINE': pkglibdir / 'libbre_vbuf.so',
-    'PWSINK_LIB': pkglibdir / 'libpwsink.so',
     'ESPEAK_LIB': espeak_library,
     'ESPEAK_DATA_DIR': espeak_data,
     'ICU_LIB_DIR': icu_lib_dir,
@@ -315,6 +306,7 @@ print("; ".join(missing))
     'OPENEVV_DRIVER_DIR': openevv,
     'LOUIS_TABLES_DIR': tables,
   })
+  install_config.set_quoted('LIB_DIR', pkglibdir)
   install_config.set_quoted('DATA_DIR', appdir)
   install_config.set_quoted('DOC_DIR', docsdir)
   install_config.set_quoted('LOCALE_DIR', localedir)
@@ -372,9 +364,7 @@ print("; ".join(missing))
     'LINDA_CLDR_DIR': cldr_build_dir,
     'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
-    'LINDA_VBUF_LIB': vbuf_path,
-    'LINDA_VBUF_ENGINE': engine_path,
-    'LINDA_PWSINK_LIB': pwsink_path,
+    'LINDA_LIB_DIR': prebuilt == '' ? meson.current_build_dir() : prebuilt,
     'LINDA_ESPEAK_LIB': runtime_espeak_library,
     'LINDA_ESPEAK_DATA_DIR': espeak_data,
     'LINDA_ICU_LIB_DIR': icu_lib_dir,

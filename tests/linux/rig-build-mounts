@@ -12,6 +12,7 @@ directories = [
 	Path(sys._base_executable).parent.parent,
 ]
 for name in (
+	"LINDA_LIB_DIR",
 	"LINDA_DOC_DIR",
 	"LINDA_LOCALE_DIR",
 	"LINDA_CLDR_DIR",
