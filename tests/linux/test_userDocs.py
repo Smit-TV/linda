@@ -21,7 +21,7 @@ import harness
 from desktopSession import DesktopSession
 
 ROOT = harness.ROOT
-USER_DOCS = harness.SOURCE.parent / "user_docs"
+USER_DOCS = Path(os.environ.get("LINDA_DOC_DIR", harness.SOURCE.parent / "user_docs"))
 DOC_SOURCES = ROOT / "user_docs"
 PAGES = ("userGuide.html", "keyCommands.html", "changes.html")
 NOTICE = (

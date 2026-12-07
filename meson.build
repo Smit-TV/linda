@@ -345,16 +345,6 @@ print("; ".join(missing))
   meson.add_install_script(python, src / 'tools' / 'install-tree', appdir, artefacts,
     docs, '--install-paths', install_paths)
 
-  dev_appdir = meson.current_build_dir() / 'dev' / 'source'
-  dev_tree = custom_target('dev-tree',
-    input: built_artefacts,
-    output: 'dev-tree.stamp',
-    command: [
-      python, src / 'tools' / 'install-tree', dev_appdir, artefacts, docs,
-      '--development-stamp', '@OUTPUT@',
-    ],
-    build_by_default: true,
-  )
   subdir('linux/devenv')
 
   if fs.is_file(src / 'tests/linux/test_applicationResources.py')
@@ -367,7 +357,12 @@ print("; ".join(missing))
   # Use the same build paths for Meson tests and interactive development.
   louis_lib_dir = louis.get_variable(pkgconfig: 'libdir')
   build_env = environment({
-    'LINDA_TEST_APP_DIR': dev_appdir,
+    'LINDA_TEST_APP_DIR': src / 'source',
+    'LINDA_BUILD_CONFIG_DIR': meson.current_build_dir(),
+    'LINDA_DATA_DIRS': (src / 'source') + ':' + src,
+    'LINDA_LOCALE_DIR': artefacts / 'locale',
+    'LINDA_CLDR_DIR': artefacts / 'locale',
+    'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
     'LINDA_VBUF_LIB': vbuf_path,
     'LINDA_VBUF_ENGINE': engine_path,
@@ -391,25 +386,25 @@ print("; ".join(missing))
   build_env.prepend('LD_LIBRARY_PATH', louis_lib_dir)
   meson.add_devenv(build_env)
 
-  rig = find_program('tests/linux/rig', required: false)
+  rig = find_program('tests/linux/rig', required: get_option('rig_tests'))
   if rig.found()
     # Tests rebuild processes, launch private desktops and check timing in those sessions.
     test('Python unit tests', rig,
-      args: [python, files('tests/linux/rununittests.py')], env: build_env,
-      depends: [dev_tree] + native_targets, workdir: src, suite: 'linux-unit',
+      args: [python.full_path(), files('tests/linux/rununittests.py')], env: build_env,
+      depends: [built_artefacts] + native_targets, workdir: src, suite: 'linux-unit',
       is_parallel: false, timeout: 300,
     )
     has_pytest = run_command(python, '-c', 'import pytest', check: false).returncode() == 0
     if has_pytest
       test('Linux harness', rig,
-        args: [python, '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
-        env: build_env, depends: [dev_tree] + native_targets,
+        args: [python.full_path(), '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
+        env: build_env, depends: [built_artefacts] + native_targets,
         workdir: src, suite: 'linux-rig', is_parallel: false, timeout: 300,
       )
       if prebuilt == ''
         test('PipeWire playback', rig,
-          args: [python, '-m', 'pytest', '-q', 'tests/linux/test_pipewireSink.py::test_everyFormatIsHeardAtItsLevel'],
-          env: build_env, depends: [dev_tree, pwmon] + native_targets,
+          args: [python.full_path(), '-m', 'pytest', '-q', 'tests/linux/test_pipewireSink.py::test_everyFormatIsHeardAtItsLevel'],
+          env: build_env, depends: [built_artefacts, pwmon] + native_targets,
           workdir: src, suite: 'linux-audio', is_parallel: false, timeout: 180,
         )
       endif

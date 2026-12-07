@@ -26,3 +26,5 @@ option('wine_bridge', type: 'boolean', value: false,
   description: 'Build and install the Wine bridge and NVDA Controller Client PE binaries')
 option('prebuilt_wine', type: 'string', value: '',
   description: 'A directory holding bin/, bin64/, and bin32/ of Wine PE binaries from an earlier build, installed instead of building them')
+option('rig_tests', type: 'feature', value: 'disabled',
+  description: 'Register tests that start a private desktop in the Linux test rig')

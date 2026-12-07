@@ -4,15 +4,17 @@ import os
 import sys
 from pathlib import Path
 
-# The application and its help and licence are siblings in the build tree.
 directories = [
-	Path(os.environ["LINDA_TEST_APP_DIR"]).parent,
+	Path(os.environ["LINDA_BUILD_CONFIG_DIR"]),
 	Path(sys.prefix),
 	Path(sys.base_prefix),
 	# uv's interpreter alias and its real installation can both be needed.
 	Path(sys._base_executable).parent.parent,
 ]
 for name in (
+	"LINDA_DOC_DIR",
+	"LINDA_LOCALE_DIR",
+	"LINDA_CLDR_DIR",
 	"LINDA_VBUF_LIB",
 	"LINDA_VBUF_ENGINE",
 	"LINDA_PWSINK_LIB",
