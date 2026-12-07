@@ -68,7 +68,7 @@ def meson(
 def builtFiles() -> dict[str, Path]:
 	"""What the build with program=false made, as the dev shell has it, by name."""
 	files = {name: Path(os.environ[variable]) for name, variable in LIBRARIES.items()}
-	files.update({name: files["libpwsink.so"].parent / name for name in HELPERS})
+	files["linda-keyd"] = Path(os.environ["LINDA_TEST_KEYD"])
 	return files
 
 
@@ -139,7 +139,8 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		f"{PREFIX}/share/mime/packages/linda-mime.xml",
 		f"{PREFIX}/share/metainfo/io.github.mudb0y.linda.metainfo.xml",
 		f"{PREFIX}/share/man/man1/linda.1",
-		*(f"{installed.libDir}/linda/{name}" for name in builtFiles()),
+		*(f"{installed.libDir}/linda/{name}" for name in LIBRARIES),
+		f"{PREFIX}/libexec/linda/linda-keyd",
 	}
 	found = set()
 	appDir = installed.appDir
@@ -155,10 +156,11 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		assert installed.path(f"{PREFIX}/share/locale/{language}/LC_MESSAGES/linda.mo").is_file()
 	assert os.access(installed.path(f"{PREFIX}/bin/linda"), os.X_OK)
 	for name, built in builtFiles().items():
-		path = installed.path(f"{installed.libDir}/linda/{name}")
+		directory = f"{PREFIX}/libexec" if name in HELPERS else installed.libDir
+		path = installed.path(f"{directory}/linda/{name}")
 		assert not path.is_symlink() and path.read_bytes() == built.read_bytes(), name
 	for name in HELPERS:
-		assert os.access(installed.path(f"{installed.libDir}/linda/{name}"), os.X_OK), name
+		assert os.access(installed.path(f"{PREFIX}/libexec/linda/{name}"), os.X_OK), name
 	for relative in (
 		"linda.py",
 		"linuxPlatform/installPaths.py",
@@ -485,13 +487,15 @@ def test_keydServiceInstallsTheHelpersUnitUserAndAction(tmp_path: Path):
 		f"{PREFIX}/share/selinux/packages/linda-keyd.cil",
 	}
 	found = {"/" + str(p.relative_to(destDir)) for p in destDir.rglob("*") if p.is_file()}
-	assert found == service | {f"{PREFIX}/{libDir}/linda/{name}" for name in builtFiles()}, found
+	native = {f"{PREFIX}/{libDir}/linda/{name}" for name in LIBRARIES}
+	native.add(f"{PREFIX}/libexec/linda/linda-keyd")
+	assert found == service | native, found
 
 	def read(path: str) -> str:
 		return (destDir / path.lstrip("/")).read_text(encoding="utf-8")
 
 	unit = read(f"{PREFIX}/lib/systemd/system/linda-keyd.service").splitlines()
-	assert f"ExecStart={PREFIX}/{libDir}/linda/linda-keyd" in unit
+	assert f"ExecStart={PREFIX}/libexec/linda/linda-keyd" in unit
 	for line in (
 		"Type=notify",
 		"User=linda-keyd",

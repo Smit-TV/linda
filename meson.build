@@ -15,13 +15,13 @@ pymod = import('python')
 src = meson.project_source_root()
 prefix = get_option('prefix')
 pkglibdir = prefix / get_option('libdir') / 'linda'
+pkglibexecdir = prefix / get_option('libexecdir') / 'linda'
 appdir = prefix / get_option('datadir') / 'linda'
 docsdir = prefix / get_option('datadir') / 'doc' / 'linda'
 localedir = prefix / get_option('localedir')
 libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
-# The key capture helper, a system service of its own that nothing in this build starts. It is
-# private to Linda, as the libraries are, and goes beside them.
-helpers = ['linda-keyd']
+# The key capture helper runs as a system service independently of the screen reader.
+helper = 'linda-keyd'
 
 if get_option('program')
   python = pymod.find_installation('python3')
@@ -39,12 +39,18 @@ endif
 prebuilt = get_option('prebuilt_libraries')
 native_targets = []
 if prebuilt != ''
-  foreach name : libraries + helpers
+  foreach name : libraries
     if not fs.is_file(prebuilt / name)
       error('-Dprebuilt_libraries names @0@, which holds no @1@'.format(prebuilt, name))
     endif
-    install_data(prebuilt / name, install_dir: pkglibdir, install_mode: 'rwxr-xr-x')
+    install_data(prebuilt / name, install_dir: pkglibdir, install_mode: 'rwxr-xr-x', install_tag: 'runtime')
   endforeach
+  helper_dir = get_option('prebuilt_helpers')
+  keyd_path = (helper_dir == '' ? prebuilt : helper_dir) / helper
+  if not fs.is_file(keyd_path)
+    error('No prebuilt key capture helper at @0@'.format(keyd_path))
+  endif
+  install_data(keyd_path, install_dir: pkglibexecdir, install_mode: 'rwxr-xr-x', install_tag: 'keyd')
 else
   add_languages('cpp', native: false, required: true)
   dependency('libpipewire-0.3')
@@ -75,16 +81,18 @@ else
   vendor_args = vendor == '' ? [] : ['--vendor-dir', vendor]
   cargo_target = meson.current_build_dir() / 'cargo-target'
   engine = custom_target('engine',
-    output: ['libpwsink.so', 'libbre_vbuf.so'] + helpers,
+    output: ['libpwsink.so', 'libbre_vbuf.so', helper],
     command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
     console: true,
     depend_files: cargo_sources,
     build_by_default: true,
     install: true,
-    install_dir: pkglibdir,
+    install_dir: [pkglibdir, pkglibdir, pkglibexecdir],
+    install_tag: ['runtime', 'runtime', 'keyd'],
     install_mode: 'rwxr-xr-x',
   )
   native_targets = [vbuf, engine]
+  keyd_path = engine[2].full_path()
   test('engine core', python,
     args: [src / 'tools' / 'cargo-libraries', '--test', vendor_args, cargo.full_path(), cargo_target],
     suite: 'engine',
@@ -164,7 +172,7 @@ if get_option('keyd_service')
   configure_file(
     input: 'linux/keyd/linda-keyd.service.in',
     output: 'linda-keyd.service',
-    configuration: {'KEYD': pkglibdir / 'linda-keyd'},
+    configuration: {'KEYD': pkglibexecdir / helper},
     install: true,
     install_dir: systemd_lib / 'systemd' / 'system',
   )
@@ -359,6 +367,7 @@ print("; ".join(missing))
     'LINDA_CLDR_DIR': cldr_build_dir,
     'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
+    'LINDA_TEST_KEYD': keyd_path,
     'LINDA_LIB_DIR': prebuilt == '' ? meson.current_build_dir() : prebuilt,
     'LINDA_ESPEAK_LIB': espeak_library,
     'LINDA_ESPEAK_DATA_DIR': espeak_data,

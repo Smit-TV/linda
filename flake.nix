@@ -328,6 +328,7 @@
             # recorder its tests listen with. The shell does not choose the sink: a run that wants
             # PipeWire sets LINDA_AUDIO_SINK itself.
             LINDA_PWSINK_LIB = "${libraries}/lib/linda/libpwsink.so";
+            LINDA_TEST_KEYD = "${libraries}/libexec/linda/linda-keyd";
             LINDA_PWMON = "${libraries.pwmon}/bin/pwmon";
             # The daemon tests/linux/test_brltty.py drives a stand-in display with, from the build
             # the brlapi module comes from.

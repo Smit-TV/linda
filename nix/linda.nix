@@ -149,7 +149,10 @@ stdenv.mkDerivation {
       (lib.mesonBool "keyd_service" keydService)
     ]
     ++ lib.optional buildsLibraries (lib.mesonOption "cargo_vendor_dir" "${cargoVendorDir}")
-    ++ lib.optional (!buildsLibraries) (lib.mesonOption "prebuilt_libraries" "${libraries}/lib/linda")
+    ++ lib.optionals (!buildsLibraries) [
+      (lib.mesonOption "prebuilt_libraries" "${libraries}/lib/linda")
+      (lib.mesonOption "prebuilt_helpers" "${libraries}/libexec/linda")
+    ]
     ++ lib.optionals (!librariesOnly) [
       (lib.mesonOption "cldr_data" "${nvdaCldr}")
       (lib.mesonOption "louis_tables" "${louisTables}")
@@ -255,8 +258,8 @@ stdenv.mkDerivation {
       fi
     done
     # The key capture helper, which a system service of its own runs, beside the libraries.
-    if [ ! -x $out/lib/linda/linda-keyd ]; then
-      echo "error: lib/linda holds no linda-keyd"
+    if [ ! -x $out/libexec/linda/linda-keyd ]; then
+      echo "error: libexec/linda holds no linda-keyd"
       exit 1
     fi
     ${lib.optionalString (wineBridge != null) ''
