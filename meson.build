@@ -150,23 +150,9 @@ if get_option('wine_bridge')
     find_program('x86_64-w64-mingw32-gcc')
     find_program('i686-w64-mingw32-gcc')
     find_program('widl')
-    wine_build = meson.current_build_dir() / 'wine'
-    wine_dev_dir = wine_build
-    wine_target = custom_target('wine-bridge',
-      output: wine_bin_files,
-      command: [
-        'sh', '-c',
-        'make -C "$1" BUILD_DIR="$2" all && for f in ' + ' '.join(wine_bin_files) + '; do cp -f "$2/bin/$f" "$3/$f"; done',
-        'wine-bridge', src / 'wine', wine_build, '@OUTDIR@',
-      ],
-      console: true,
-      build_always_stale: true,
-      build_by_default: true,
-    )
+    wine_dev_dir = meson.current_build_dir() / 'wine'
+    subdir('wine')
     native_targets += wine_target
-    meson.add_install_script(
-      make, '-C', src / 'wine', 'BUILD_DIR=' + wine_build, 'PREFIX=' + wine_dir, 'install',
-    )
   endif
 endif
 
