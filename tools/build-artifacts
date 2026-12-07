@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Produces what NVDA's Windows build would have produced and Linux needs: the compiled catalogues,
-the CLDR dictionaries, the liblouis tables arranged as NVDA names them, and the user guide, commands
+the CLDR dictionaries, and the user guide, commands
 quick reference and change log as HTML. Safe to run repeatedly: a second run changes nothing.
 
 With no arguments, inside the dev shell, it writes them into the tree, where the tests run from,
-taking the CLDR data and the tables from the directories the shell exports, and writes only to paths
+taking the CLDR data from the directory the shell exports, and writes only to paths
 upstream's .gitignore already ignores. With --out, as the Meson build runs it, it writes them under
 that directory instead, laid out as under source/, from the directories the options name, and the
 documentation under the directory --docs-out names, laid out as under user_docs/.
@@ -50,17 +50,6 @@ docBuildInputs = (
 )
 docStyles = (userDocsDir / "styles.css", userDocsDir / "numberedHeadings.css")
 docIcon = root / "source" / "images" / "nvda.ico"
-
-# NVDA registers these in mixed case; liblouis ships them in lower case.
-mixedCaseTables = (
-	"No-No-g0.utb",
-	"No-No-g1.ctb",
-	"No-No-g2.ctb",
-	"No-No-g3.ctb",
-	"Pt-Pt-g1.utb",
-	"Pt-Pt-g2.ctb",
-	"Se-Se.ctb",
-)
 
 
 def fail(message: str) -> None:
@@ -138,40 +127,6 @@ def generateCldr(cldrCommon: Path, outLocaleDir: Path) -> tuple[int, int]:
 			print(f"cldr.dic: {cldrCommon} has no annotations for {', '.join(missing)}")
 		print(f"cldr.dic: {len(written)} generated from {cldrCommon}")
 		return copyCldr(Path(temp), outLocaleDir)
-
-
-def arrangeTables(tablesDir: Path, louisDir: Path) -> int:
-	"""Make louisDir/tables: a link to tablesDir when it already has the mixed-case names, as the Nix
-	tables do, and otherwise a directory of links to its tables with those names added, as a
-	distribution's liblouis needs."""
-	changed = 0
-	louisDir.mkdir(parents=True, exist_ok=True)
-	link = louisDir / "tables"
-	hasAliases = all((tablesDir / name).is_file() for name in mixedCaseTables)
-	if hasAliases and link.is_symlink() and Path(os.readlink(link)) == tablesDir:
-		return 0
-	if link.is_symlink() or link.is_file():
-		link.unlink()
-	elif link.is_dir():
-		# Only a directory this made, of links alone, is replaced without asking.
-		if any(not entry.is_symlink() for entry in link.iterdir()):
-			fail(f"{link} is a real directory; remove it by hand")
-		shutil.rmtree(link)
-	if hasAliases:
-		link.symlink_to(tablesDir)
-		return 1
-	missing = [name for name in mixedCaseTables if not (tablesDir / name.lower()).is_file()]
-	if missing:
-		fail(f"{tablesDir} has neither {', '.join(missing)} nor their lower case names")
-	link.mkdir()
-	for table in sorted(tablesDir.iterdir()):
-		(link / table.name).symlink_to(table)
-		changed += 1
-	for name in mixedCaseTables:
-		if not (link / name).exists():
-			(link / name).symlink_to(name.lower())
-			changed += 1
-	return changed
 
 
 def docSubstitutions() -> dict[str, str]:
@@ -340,10 +295,6 @@ def main() -> None:
 		help="the CLDR's common directory, or LINDA_CLDR_ANNOTATIONS_DIR if no checkout is named",
 	)
 	parser.add_argument(
-		"--louis-tables-dir",
-		help="liblouis's tables; the dev shell's LINDA_LOUIS_TABLES_DIR by default",
-	)
-	parser.add_argument(
 		"--docs-out",
 		type=Path,
 		help="write the documentation under this directory; user_docs/ in the tree by default, and required with --out",
@@ -369,11 +320,6 @@ def main() -> None:
 		cldrDir = checkedDir(cldrCheckout, "a CLDR input (--cldr-dir or --cldr-annotations)", hint)
 	else:
 		cldrDir = checkedDir(cldrAnnotations, "--cldr-annotations or LINDA_CLDR_ANNOTATIONS_DIR", hint)
-	tablesDir = checkedDir(
-		args.louis_tables_dir or os.environ.get("LINDA_LOUIS_TABLES_DIR"),
-		"--louis-tables-dir or LINDA_LOUIS_TABLES_DIR",
-		hint,
-	)
 	if shutil.which("msgfmt") is None:
 		fail("msgfmt is not on PATH; it comes with gettext")
 	out = args.out.resolve() if args.out else root / "source"
@@ -384,8 +330,6 @@ def main() -> None:
 	else:
 		copied, total = generateCldr(cldrDir, out / "locale")
 	print(f"cldr.dic: {copied} copied, {total - copied} already current")
-	changed = arrangeTables(tablesDir, out / "louis")
-	print(f"braille tables: {changed} changes")
 	languages = None if args.doc_languages == "all" else set(args.doc_languages.split(","))
 	built, total = buildDocs(args.docs_out.resolve() if args.docs_out else userDocsDir, languages)
 	print(f"documents: {built} built, {total - built} already current")

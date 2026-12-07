@@ -91,7 +91,7 @@
           mathcat = pkgs.callPackage ./nix/mathcat.nix { python = pythonInterpreter; };
           python = pythonInterpreter.withPackages (ps: pythonPackages ps ++ [ mathcat ]);
 
-          louisTables = pkgs.callPackage ./nix/louis-tables.nix { };
+          louisTables = "${pkgs.liblouis}/share/liblouis/tables";
           cargoVendorDir = pkgs.rustPlatform.importCargoLock { lockFile = ./engine/Cargo.lock; };
           nvdaCldr = pkgs.callPackage ./nix/nvda-cldr.nix { };
           espeak = pkgs.callPackage ./nix/espeak-ng.nix { };
@@ -229,7 +229,6 @@
               markdown-link-attr-modifier
               mdx-gh-links
               ;
-            louis-tables = louisTables;
             nvda-cldr = nvdaCldr;
             linda-bench = bench;
             espeak-ng = espeak;
@@ -366,7 +365,7 @@
             # the host may or may not have.
             AT_SPI_BUS_LAUNCHER = "${pkgs.at-spi2-core}/libexec/at-spi-bus-launcher";
 
-            # tools/build-artifacts takes the tables and the CLDR data from these.
+            # Linda uses these tables and builds dictionaries from the CLDR inputs.
             LINDA_LOUIS_TABLES_DIR = "${louisTables}";
             # The crates engine/Cargo.lock names, for a Meson build that must not fetch them.
             LINDA_CARGO_VENDOR_DIR = "${cargoVendorDir}";

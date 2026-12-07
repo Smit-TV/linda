@@ -86,7 +86,7 @@ def main() -> None:
 	elif target.exists():
 		sys.exit(f"install-tree: error: {target} exists and is not an installed Linda; remove it by hand")
 	copied = copyTree(source, target, skipped)
-	built = copyTree(args.artefactsDir, target)
+	built = copyTree(args.artefactsDir, target, lambda relative: relative.parts[0] == "louis")
 	if args.install_paths is not None:
 		shutil.copyfile(args.install_paths, target / "linuxPlatform" / "installPaths.py")
 	docsTarget = target.parent / "user_docs"

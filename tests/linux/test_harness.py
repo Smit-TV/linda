@@ -578,7 +578,6 @@ def test_mesonAppHasItsGeneratedData():
 	for relative in (
 		"linda.py",
 		"locale/en/cldr.dic",
-		"louis/tables/en-us-g2.ctb",
 		"../user_docs/en/userGuide.html",
 		"../copying.txt",
 	):

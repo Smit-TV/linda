@@ -33,7 +33,7 @@ SESSION_CONFIG = harness.HERE / "fixtures" / "sessionConfig" / "nvda.ini"
 SOCKET_DIRECTORY = Path("/var/lib/BrlAPI")
 SOCKET = SOCKET_DIRECTORY / "0"
 #: The table NVDA's automatic choice takes for English.
-TABLE = harness.SOURCE / "louis" / "tables" / "en-ueb-g1.ctb"
+TABLE = Path(os.environ["LINDA_LOUIS_TABLES_DIR"]) / "en-ueb-g1.ctb"
 STARTUP_BOUND = 60.0
 #: Seconds for BRLTTY to start, find the display and open its socket.
 BRLTTY_BOUND = 15.0

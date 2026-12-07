@@ -165,8 +165,6 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		"locale/pl/symbols.dic",
 		"locale/pt_PT/cldr.dic",
 		"locale/sq/LC_MESSAGES/nvda.mo",
-		"louis/tables/en-us-g2.ctb",
-		"louis/tables/No-No-g0.utb",
 		"waves/start.wav",
 		"linuxPlatform/soundThemes/onj/start.wav",
 		"linuxPlatform/soundThemes/onj/browseMode.wav",
@@ -249,6 +247,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_ICU_VERSION_MAJOR": os.environ["LINDA_ICU_VERSION_MAJOR"],
 		"LINDA_OPENEVV_DRIVER_DIR": os.environ.get("LINDA_OPENEVV_DRIVER_DIR", ""),
 		"LINDA_WINE_DIR": None,
+		"LINDA_LOUIS_TABLES_DIR": os.environ["LINDA_LOUIS_TABLES_DIR"],
 	}
 
 

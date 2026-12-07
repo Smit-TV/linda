@@ -312,6 +312,7 @@ print("; ".join(missing))
     'ICU_LIB_DIR': icu_lib_dir,
     'ICU_VERSION_MAJOR': icu_major,
     'OPENEVV_DRIVER_DIR': openevv,
+    'LOUIS_TABLES_DIR': tables,
   })
   if get_option('wine_bridge')
     install_config.set_quoted('WINE_DIR', wine_dir)
@@ -336,7 +337,6 @@ print("; ".join(missing))
       '--docs-out', docs,
       '--doc-languages', get_option('doc_languages'),
       cldr_arguments,
-      '--louis-tables-dir', tables,
       '--stamp', '@OUTPUT@',
     ],
     build_always_stale: true,
