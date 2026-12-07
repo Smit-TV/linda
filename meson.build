@@ -256,7 +256,6 @@ print("; ".join(missing))
   endif
 
   espeak_library = get_option('espeak_library')
-  runtime_espeak_library = espeak_library
   espeak_data = get_option('espeak_data')
   if espeak_library == ''
     espeak = dependency('espeak-ng', required: false)
@@ -265,7 +264,6 @@ print("; ".join(missing))
     endif
     warning('eSpeak NG is the system\'s @0@, which no test run has proven; Linda is tested with the fork NVDA pins'.format(espeak.version()))
     espeak_library = 'libespeak-ng.so.1'
-    runtime_espeak_library = espeak.get_variable(pkgconfig: 'libdir') / espeak_library
     if espeak_data == ''
       # Debian keeps the data under the multiarch library directory, others under share.
       foreach candidate : [
@@ -286,10 +284,7 @@ print("; ".join(missing))
 
   icu_major = icu.version().split('.')[0]
   icu_lib_dir = get_option('icu_lib_dir')
-  if icu_lib_dir == ''
-    icu_lib_dir = icu.get_variable(pkgconfig: 'libdir')
-  endif
-  if not fs.is_file(icu_lib_dir / 'libicuuc.so.' + icu_major)
+  if icu_lib_dir != '' and not fs.is_file(icu_lib_dir / 'libicuuc.so.' + icu_major)
     error('@0@ holds no libicuuc.so.@1@; name the directory that does with -Dicu_lib_dir'.format(icu_lib_dir, icu_major))
   endif
 
@@ -317,7 +312,7 @@ print("; ".join(missing))
   else
     install_config.set('WINE_DIR', 'None')
   endif
-  install_paths = configure_file(
+  configure_file(
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
     configuration: install_config,
@@ -365,7 +360,7 @@ print("; ".join(missing))
     'LINDA_DOC_DIR': docs,
     'LINDA_RIG_PYTHON': python.full_path(),
     'LINDA_LIB_DIR': prebuilt == '' ? meson.current_build_dir() : prebuilt,
-    'LINDA_ESPEAK_LIB': runtime_espeak_library,
+    'LINDA_ESPEAK_LIB': espeak_library,
     'LINDA_ESPEAK_DATA_DIR': espeak_data,
     'LINDA_ICU_LIB_DIR': icu_lib_dir,
     'LINDA_ICU_VERSION_MAJOR': icu_major,

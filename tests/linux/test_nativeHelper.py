@@ -308,7 +308,7 @@ def test_icuLoadsFromTheDevShellAndTakesUtf16(tmp_path: Path):
 			"available": icu.ICU_AVAILABLE,
 			"path": icu.dll._name,
 			"expected": os.path.join(
-				os.environ["LINDA_ICU_LIB_DIR"],
+				os.environ.get("LINDA_ICU_LIB_DIR", ""),
 				"libicuuc.so." + os.environ["LINDA_ICU_VERSION_MAJOR"],
 			),
 			"wideRefused": refused,

@@ -82,7 +82,9 @@ def options(work: Path, *leftOut: str) -> list[str]:
 	given = [
 		f"-D{name}={value}"
 		for name, variable in OPTIONS.items()
-		if name not in leftOut and (value := os.environ.get(variable))
+		if name not in leftOut
+		and (value := os.environ.get(variable))
+		and (name != "espeak_library" or os.path.isabs(value))
 	]
 	return [f"-Dprebuilt_libraries={libraries}", *given]
 
@@ -225,7 +227,7 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_AUDIO_SINK": "pipewire",
 		"LINDA_ESPEAK_LIB": os.environ["LINDA_ESPEAK_LIB"],
 		"LINDA_ESPEAK_DATA_DIR": os.environ["LINDA_ESPEAK_DATA_DIR"],
-		"LINDA_ICU_LIB_DIR": os.environ["LINDA_ICU_LIB_DIR"],
+		"LINDA_ICU_LIB_DIR": os.environ.get("LINDA_ICU_LIB_DIR", ""),
 		"LINDA_ICU_VERSION_MAJOR": os.environ["LINDA_ICU_VERSION_MAJOR"],
 		"LINDA_OPENEVV_DRIVER_DIR": os.environ.get("LINDA_OPENEVV_DRIVER_DIR", ""),
 		"LINDA_WINE_DIR": None,
