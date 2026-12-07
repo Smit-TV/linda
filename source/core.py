@@ -21,6 +21,7 @@ import time
 from enum import Enum
 import logHandler
 import languageHandler
+import applicationResources
 import globalVars
 import argsParsing
 from logHandler import log
@@ -253,12 +254,11 @@ def restartUnsafely():
 	)
 	options = []
 	if NVDAState.isRunningAsSource():
-		options.append(os.path.basename(sys.argv[0]))
+		options.extend(("-I", "-B", os.path.abspath(sys.argv[0])))
 	_startNewInstance(
 		NewNVDAInstance(
 			sys.executable,
 			subprocess.list2cmdline(options + restartCLIArgs),
-			globalVars.appDir,
 		),
 	)
 
@@ -277,7 +277,7 @@ def restart(disableAddons=False, debugLogging=False):
 	)
 	options = []
 	if NVDAState.isRunningAsSource():
-		options.append(os.path.basename(sys.argv[0]))
+		options.extend(("-I", "-B", os.path.abspath(sys.argv[0])))
 	if disableAddons:
 		options.append("--disable-addons")
 	if debugLogging:
@@ -287,7 +287,6 @@ def restart(disableAddons=False, debugLogging=False):
 		NewNVDAInstance(
 			sys.executable,
 			subprocess.list2cmdline(options + restartCLIArgs),
-			globalVars.appDir,
 		),
 	):
 		log.error("NVDA already in process of exiting, this indicates a logic error.")
@@ -631,7 +630,7 @@ def _setUpWxApp() -> "wx.App":
 		if not globalVars.appArgs.minimal and config.conf["general"]["playStartAndExitSounds"]:
 			try:
 				nvwave.playWaveFile(
-					os.path.join(globalVars.appDir, "waves", "exit.wav"),
+					applicationResources.dataPath("waves", "exit.wav"),
 					asynchronous=False,
 				)
 			except Exception:
@@ -693,7 +692,7 @@ def main():
 	nvwave.initialize()
 	if not globalVars.appArgs.minimal and config.conf["general"]["playStartAndExitSounds"]:
 		try:
-			nvwave.playWaveFile(os.path.join(globalVars.appDir, "waves", "start.wav"))
+			nvwave.playWaveFile(applicationResources.dataPath("waves", "start.wav"))
 		except Exception:  # noqa: BLE001, S110
 			pass
 	logHandler.setLogLevelFromConfig()
@@ -802,7 +801,7 @@ def main():
 	wxLocaleObj = wx.Locale()
 	wxLang = getWxLangOrNone()
 	if not NVDAState.isRunningAsSource():
-		wxLocaleObj.AddCatalogLookupPathPrefix(os.path.join(globalVars.appDir, "locale"))
+		wxLocaleObj.AddCatalogLookupPathPrefix(applicationResources.gettextDir())
 	if wxLang:
 		try:
 			wxLocaleObj.Init(wxLang.Language)
@@ -1018,7 +1017,7 @@ def main():
 	if not globalVars.appArgs.minimal and config.conf["general"]["playStartAndExitSounds"]:
 		try:
 			nvwave.playWaveFile(
-				os.path.join(globalVars.appDir, "waves", "exit.wav"),
+				applicationResources.dataPath("waves", "exit.wav"),
 				asynchronous=False,
 			)
 		except:  # noqa: E722, S110
