@@ -717,6 +717,8 @@ impl<'a> Renderer<'a> {
                     | ROLE_UNKNOWN
                     | ROLE_SEPARATOR
                     | ROLE_PAGE
+                    | ROLE_PARAGRAPH
+                    | ROLE_HEADING
             )
         };
 
@@ -1692,5 +1694,31 @@ mod tests {
         let (ids, _, deepest) = shape(&r.out);
         assert_eq!(ids.len(), count);
         assert_eq!(deepest, 2);
+    }
+
+    #[test]
+    fn render_libreoffice_document_text_marks_paragraphs_and_headings_as_blocks() {
+        let role_id = |name: &str| ROLE_NAMES.iter().position(|r| *r == name).unwrap() as u32;
+        let editable_states = [1u32 << ATSPI_EDITABLE, 0u32];
+        let mut objs = HashMap::new();
+        let mut doc = obj(role_id("document text"), None, None, &["/a/2", "/a/3"]);
+        doc.states = editable_states;
+        objs.insert("/a/1".into(), doc);
+
+        let mut heading = obj(role_id("heading"), Some("/a/1"), Some("Heading"), &[]);
+        heading.states = editable_states;
+        heading.attributes.push(("level".into(), "1".into()));
+        objs.insert("/a/2".into(), heading);
+
+        let mut para = obj(role_id("paragraph"), Some("/a/1"), Some("Body"), &[]);
+        para.states = editable_states;
+        objs.insert("/a/3".into(), para);
+
+        let none = HashSet::new();
+        let mut r = Renderer::new(&objs, 1, "/a/1", false, &none);
+        r.render("/a/1", Ctx::default());
+        let s = decoded(&r.out);
+        assert!(s.contains("C1,2,1,"), "heading without multi-line or display must render as block: {s}");
+        assert!(s.contains("C1,3,1,"), "paragraph without multi-line or display must render as block: {s}");
     }
 }

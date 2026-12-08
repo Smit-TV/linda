@@ -238,6 +238,9 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 				states.add(State.ON)
 		elif role == Role.EDITABLETEXT and not states & {State.EDITABLE, State.FOCUSABLE, State.UNAVAILABLE}:
 			role = Role.STATICTEXT
+		if role in (Role.PARAGRAPH, Role.HEADING):
+			states.discard(State.EDITABLE)
+			states.discard(State.MULTILINE)
 		if atspiRole == "password text":
 			states.add(State.PROTECTED)
 		if atspiRole in ("list", "list item"):
@@ -592,6 +595,12 @@ class AtSpiBuffer(VirtualBuffer):
 			or getattr(rootNVDAObject.appModule, "disableBrowseModeByDefault", False)
 		)
 		super().__init__(rootNVDAObject, backendName="atspi")
+		if (
+			getattr(rootNVDAObject, "atspiRole", None)
+			in ("document text", "document spreadsheet", "document presentation")
+			and self._forcedBrowseMode
+		):
+			self.disableAutoPassThrough = True
 
 	def prepare(self):
 		# No helper is injected into the browser, so there is no binding handle to wait for.
@@ -1147,6 +1156,15 @@ class AtSpiBuffer(VirtualBuffer):
 			super().event_treeInterceptor_gainFocus()
 		treeInterceptorHandler.post_browseModeStateChange.notify(browseMode=not self.passThrough)
 
+	def shouldPassThrough(self, obj, reason: OutputReason | None = None) -> bool:
+		if reason is not None and getattr(self.rootNVDAObject, "atspiRole", None) in (
+			"document text",
+			"document spreadsheet",
+			"document presentation",
+		):
+			return self.passThrough
+		return super().shouldPassThrough(obj, reason=reason)
+
 	def event_caret(self, obj, nextHandler):
 		if self.passThrough:
 			return nextHandler()
@@ -1311,9 +1329,11 @@ def treeInterceptorClassFor(obj) -> type | None:
 	try:
 		if (obj.node.busName, obj.node.path) in _unrenderable:
 			return None
+		raw = obj.atspiRole
+		if raw in ("document text", "document spreadsheet", "document presentation"):
+			return AtSpiBuffer
 		if "editable" in obj.atspiStates:
 			return None
-		raw = obj.atspiRole
 		attrs = obj.atspiAttributes
 		xmlRole = attrs.get("xml-roles", "").split(" ")[0]
 		if raw == "document web" and xmlRole != "article":

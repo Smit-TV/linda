@@ -1405,6 +1405,22 @@ def _isMenuSelection(event) -> bool:
 		return False
 
 
+def _isPresentationSelection(event) -> bool:
+	"""Whether event selects an element of an Impress slide (`document presentation`), which moves
+	focus there when tabbing between shapes on the slide."""
+	eventType, source, detail1, _detail2, _anyData = event
+	if eventType != "object:state-changed:selected" or not detail1:
+		return False
+	c = client()
+	if isinstance(c, _clientModule.Client) and source.ref is None:
+		return False
+	try:
+		parent = c.parent(source)
+		return parent is not None and c.role(parent) == "document presentation"
+	except (AppHung, NodeGone):
+		return False
+
+
 def _isBlur(event) -> bool:
 	return event[0] == "object:state-changed:focused" and not event[2]
 
@@ -1560,12 +1576,36 @@ def _rawFocusCandidate(event) -> Node | None:
 			# anew for each question, so neither state rules out an event left by keys typed earlier;
 			# its application holds the active window, checked before this.
 			return anyData
-		if "focused" not in c.states(source):
+		sourceStates = c.states(source)
+		anyStates = c.states(anyData)
+		sourceRole = c.role(source)
+		isDocumentSource = sourceRole in (
+			"document presentation",
+			"document spreadsheet",
+			"document text",
+		)
+		if (
+			"focused" not in sourceStates
+			and "focused" not in anyStates
+			and not ("selected" in anyStates and isDocumentSource)
+		):
 			return None
-		if c.toolkit(source) == "gtk" and "focused" not in c.states(anyData):
+		if c.toolkit(source) == "gtk" and not isDocumentSource and "focused" not in anyStates:
 			# A GTK 3 tree view's cell keeps the focused state while it is current; one without it was
 			# left by keys that arrived while the application was busy.
 			return None
+		if "manages-descendants" in anyStates:
+			return (
+				activeDescendant(anyData)
+				or (c.selectedChild(anyData) if "Selection" in c.interfaces(anyData) else None)
+				or _focusedItemIn(anyData)
+				or anyData
+			)
+		if (
+			c.role(anyData) in ("text frame", "panel", "editbar")
+			and (focused := _focusedItemIn(anyData)) is not None
+		):
+			return focused
 		return anyData
 	states = c.states(source)
 	if "defunct" in states:
@@ -1575,17 +1615,21 @@ def _rawFocusCandidate(event) -> Node | None:
 		# wrapper's menu items only _JAVA_HIGHLIGHT_STATES (or checked/selected on a submenu item); a later
 		# loss of focus in the same batch has already ruled stale events out.
 		role = c.role(source)
-		if role not in SELECTED_AS_FOCUS_ROLES:
+		parent = c.parent(source) if "selected" in states else None
+		if parent is not None and c.role(parent) == "document presentation":
+			pass
+		elif role not in SELECTED_AS_FOCUS_ROLES:
 			return None
-		toolkit = c.toolkit(source)
-		if toolkit == JAVA_TOOLKIT:
-			if not (
-				states & _JAVA_HIGHLIGHT_STATES
-				or (role == "menu" and ("checked" in states or source.key in _javaSelectedMenus))
-			):
+		else:
+			toolkit = c.toolkit(source)
+			if toolkit == JAVA_TOOLKIT:
+				if not (
+					states & _JAVA_HIGHLIGHT_STATES
+					or (role == "menu" and ("checked" in states or source.key in _javaSelectedMenus))
+				):
+					return None
+			elif "selected" not in states or toolkit.lower() != "gtk":
 				return None
-		elif "selected" not in states or toolkit.lower() != "gtk":
-			return None
 	else:
 		role = c.role(source)
 	if role == "root pane" and c.toolkit(source) == JAVA_TOOLKIT:
@@ -1602,7 +1646,7 @@ def _rawFocusCandidate(event) -> Node | None:
 		# the child's own focus event follows. GTK 2 focuses a menu, or the item that opens it, as the
 		# highlight leaves one of its items for one with a submenu, whose selection was the focus.
 		return None
-	if "manages-descendants" in states or role in _ITEM_CONTAINERS:
+	if "manages-descendants" in states or role in _ITEM_CONTAINERS or role == "document presentation":
 		node = activeDescendant(source) or _focusKeptIn(source)
 		if node is None and role in _SELECTION_CONTAINERS:
 			node = c.selectedChild(source) if "Selection" in c.interfaces(source) else None
@@ -2726,7 +2770,7 @@ def pumpAll() -> None:
 		node = event[1]
 		if event[0] == "object:state-changed:selected" and event[2] and node.busName not in selecting:
 			selecting.add(node.busName)
-			if _isMenuSelection(event):
+			if _isMenuSelection(event) or _isPresentationSelection(event):
 				menuSelections.add(index)
 				continue
 		if node.key not in alwaysAllowed:
@@ -2814,6 +2858,18 @@ def pumpAll() -> None:
 		if not nvdaEvents:
 			continue
 		node = event[1]
+		if eventType in (
+			"object:text-caret-moved",
+			"object:text-changed:insert",
+			"object:text-changed:insert:system",
+		):
+			curFocus = eventHandler.lastQueuedFocusObject
+			if getattr(curFocus, "_isSpreadsheetCell", False) and getattr(curFocus, "node", None) != node:
+				try:
+					if {"focused", "editable"} <= client().states(node):
+						_processFocus(("object:state-changed:focused", node, 1, 0, None))
+				except (AppHung, NodeGone):
+					pass
 		if not _shouldAccept(nvdaEvents[0], node):
 			continue
 		try:
