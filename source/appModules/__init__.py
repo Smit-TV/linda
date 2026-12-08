@@ -31,6 +31,8 @@ EXECUTABLE_NAMES_TO_APP_MODS: dict[str, str] = {
 	"gnome-shell": "gnome_shell",
 	# MATE's unlock prompt, whose name holds hyphens.
 	"mate-screensaver-dialog": "mate_screensaver_dialog",
+	# MATE panel's Window List / Workspace Switcher applet, whose name holds a hyphen.
+	"wnck-applet": "wnck_applet",
 	# Various incarnations of Media Player Classic.
 	"mpc-hc": "mplayerc",
 	"mpc-hc64": "mplayerc",
