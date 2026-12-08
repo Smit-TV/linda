@@ -15,6 +15,7 @@ import api
 import aria
 import browseMode
 import config
+import languageHandler
 import mouseHandler
 import NVDAHelper
 import queueHandler
@@ -274,6 +275,16 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 		attrs["role"] = role
 		attrs["states"] = states
 		return super()._normalizeControlField(attrs)
+
+	def _normalizeFormatField(self, attrs: textInfos.FormatField):
+		language = attrs.get("language")
+		if isinstance(language, str):
+			normalized = languageHandler.normalizeLanguage(language)
+			if normalized:
+				attrs["language"] = normalized
+			else:
+				del attrs["language"]
+		return super()._normalizeFormatField(attrs)
 
 	def _addTableFacts(self, attrs: textInfos.ControlField) -> None:
 		"""Row and column counts and the layout guess for a table field that the renderer left them out

@@ -11,6 +11,7 @@ from ICU over the paragraph.
 
 import unicodedata
 
+import languageHandler
 import textInfos
 import textUtils
 from colors import RGB
@@ -99,7 +100,9 @@ def formatField(attributes: dict[str, str], defaultLanguage: str | None = None) 
 	# GTK gives the locale's language to every run, "c" under the C locale; only a language that
 	# differs from the default was given by the document.
 	if language and language != defaultLanguage and language.lower() not in ("c", "posix"):
-		field["language"] = language.replace("-", "_")
+		normalizedLanguage = languageHandler.normalizeLanguage(language)
+		if normalizedLanguage:
+			field["language"] = normalizedLanguage
 	return field
 
 
