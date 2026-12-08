@@ -837,9 +837,17 @@ def _ownsActiveWindow(node: Node) -> bool:
 	if top is None:
 		return False
 	states = client().states(top)
-	if "active" not in states and not _isX11ActiveWindow(top, states):
+	sameWaylandAppShowing = (
+		_waylandRules
+		and node != top
+		and _foreground is not None
+		and _foreground.busName == node.busName
+		and "showing" in states
+	)
+	if "active" not in states and not _isX11ActiveWindow(top, states) and not sameWaylandAppShowing:
 		return False
 	_setForeground(top)
+	_rescans.clear()
 	return True
 
 
