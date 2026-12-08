@@ -371,9 +371,7 @@ bool bridge_is_hwnd_password(HWND hwnd) {
 	GetClassNameW(hwnd, raw_cls, 64);
 	char cls[BRIDGE_CLASS_MAX];
 	bridge_normalize_class_name(raw_cls, cls, sizeof(cls));
-	if (_stricmp(cls, "Edit") == 0 || _stricmp(cls, "RICHEDIT50W") == 0 ||
-		_stricmp(cls, "RichEdit20W") == 0 || _stricmp(cls, "RichEdit20A") == 0 ||
-		_stricmp(cls, "RichEdit") == 0) {
+	if (_stricmp(cls, "Edit") == 0 || _strnicmp(cls, "RichEdit", 8) == 0) {
 		DWORD_PTR pw_char = 0;
 		if (SendMessageTimeoutW(hwnd, EM_GETPASSWORDCHAR, 0, 0, SMTO_ABORTIFHUNG, 150, &pw_char) &&
 			pw_char != 0) {
@@ -828,7 +826,8 @@ static BOOL CALLBACK poke_thread_wnd_cb(HWND hwnd, LPARAM lParam) {
 
 /* A hook on a thread that has ended went with it, so its slot is only cleared */
 static void clear_hook64_slot(size_t i, bool unhook) {
-	if (unhook && g_hook64_slots[i].hhook) {
+	if (unhook && g_hook64_slots[i].hhook && !handle_signaled(g_sys_exit_event) &&
+		!handle_signaled(g_hook64_slots[i].thread)) {
 		UnhookWindowsHookEx(g_hook64_slots[i].hhook);
 	}
 	if (g_hook64_slots[i].thread) {
@@ -3084,6 +3083,7 @@ static LRESULT CALLBACK sink_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 		if (!g_ipc_client) {
 			return 0;
 		}
+		events_poll_foreground_alive();
 		if (!g_initial_fg_seen) {
 			HWND fg = GetForegroundWindow();
 			if (fg && IsWindow(fg)) {
