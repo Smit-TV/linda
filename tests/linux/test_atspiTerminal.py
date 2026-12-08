@@ -340,3 +340,21 @@ def test_titleChangesAreNotSpoken(desktop: DesktopSession):
 		assert time.monotonic() < deadline, spoken(desktop, mark)
 		time.sleep(0.02)
 	assertExitedCleanly(desktop, nvda)
+
+
+def test_caretMovesOverASlowLink(desktop: DesktopSession):
+	# Over SSH the caret moves only once a key has reached the other machine and the answer come back,
+	# which takes longer than a caret in a local edit field is waited for; the arrows must still read
+	# where it went, not where it was.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lag 200", "$")
+	# One letter at a time: typing faster than the link answers is another matter.
+	for letter in "abc":
+		mark = desktop.mark()
+		desktop.typeText(letter)
+		desktop.expect(letter, since=mark)
+	time.sleep(SETTLE)
+	step(desktop, "Left", "c")
+	step(desktop, "Left", "b")
+	step(desktop, "Home", "a")
+	assertExitedCleanly(desktop, nvda)
