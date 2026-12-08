@@ -140,6 +140,9 @@ _javaSubmenus: dict[tuple[str, str], Node] = {}
 #: Java menu items most recently reported selected via object:state-changed:selected, by node key: a
 #: JetBrains IDE's context-menu submenus keep that state instead of armed/focused when highlighted.
 _javaSelectedMenus: set[tuple[str, str]] = set()
+#: Nodes for which AT-SPI reported focused=0 without reporting focused=1 since, by node key: GTK 3's
+#: GtkIconView leaves "focused" set in its cursor icon's state set even after emitting blur (issue #139).
+_blurred: set[tuple[str, str]] = set()
 #: Containers whose focus belongs to the item within them that has it.
 _ITEM_CONTAINERS = frozenset(
 	{"list", "list box", "page tab list", "tree", "tree table", "table", "layered pane"},
@@ -237,6 +240,16 @@ def knownName(node: Node) -> str | None:
 	"""The name node was last given by an event, for an accessible gone before its event is handled:
 	marco's switcher is destroyed within a tenth of a second of naming a workspace."""
 	return _names.get(node.key)
+
+
+def isBlurred(node: Node) -> bool:
+	"""Whether AT-SPI reported focused=0 for node without focused=1 since."""
+	return node.key in _blurred
+
+
+def noteFocused(node: Node) -> None:
+	"""Clear a recorded blur when NVDA itself moves focus to node synchronously."""
+	_blurred.discard(node.key)
 
 
 #: Application names by bus name.
@@ -1154,11 +1167,17 @@ def _onEvent(eventType: str, source: Node | None, detail1: int, detail2: int, an
 	now = time.monotonic()
 	if eventType.startswith("object:state-changed:"):
 		state = eventType[len("object:state-changed:") :]
-		if state == "focused" and detail1:
-			# A field whose role changed while unfocused (e.g. an unhidden password entry) must be
-			# re-checked before withholding text-changed data (issue #67).
-			if _roles.get(source.key) == "password text":
-				_roles.pop(source.key, None)
+		if state == "focused":
+			if detail1:
+				_blurred.discard(source.key)
+				# A field whose role changed while unfocused (e.g. an unhidden password entry) must be
+				# re-checked before withholding text-changed data (issue #67).
+				if _roles.get(source.key) == "password text":
+					_roles.pop(source.key, None)
+			else:
+				if len(_blurred) >= MAX_QUEUED:
+					_blurred.clear()
+				_blurred.add(source.key)
 		elif state in ("checked", "pressed"):
 			# Toggling a "Show password" control in this application may switch a sibling password
 			# field's role without emitting accessible-role.
@@ -1325,6 +1344,7 @@ def terminate() -> None:
 	_focusHandedBack.clear()
 	_javaSubmenus.clear()
 	_javaSelectedMenus.clear()
+	_blurred.clear()
 	_rescansExtended = False
 	_setForeground(None)
 	_settleStartedAt = None
