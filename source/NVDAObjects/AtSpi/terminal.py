@@ -84,6 +84,10 @@ KEY_SECONDS = 0.5
 #: Seconds after a key within which its own character showing still answers it, as typedChars'
 #: TERMINAL_TYPING_WINDOW: over SSH it shows only once the key has been to the other machine and back.
 LATE_TYPING_SECONDS = 1.5
+#: Keys that page through the terminal's scrollback, as Shift+Page Up and Control+Shift+End do, or
+#: through a full-screen program's text: the rows they show are to be read however lately they were
+#: on the screen.
+PAGING_KEYS = frozenset({"pageUp", "pageDown", "home", "end"})
 #: Seconds a row that vanished is remembered, so that a region erased and written again is not news,
 #: and how many are.
 VANISHED_SECONDS = 3.0
@@ -422,9 +426,11 @@ class ScreenTracker:
 			and opcodes[1][0] == "equal"
 			and opcodes[1][1] > opcodes[1][3]
 		)
+		paging = key is not None and key.kind in PAGING_KEYS and now - key.time <= KEY_SECONDS
 		restored: dict[str, str] = {}
 		if isNewScreen(oldTexts, texts, opcodes):
-			restored = self._restored(texts)
+			if not paging:
+				restored = self._restored(texts)
 			if any(text.strip() for text in oldTexts):
 				self.screensBefore.append({row.text: row.heard for row in old if row.text.strip()})
 		rows: list[Row | None] = [None] * len(texts)
@@ -444,7 +450,7 @@ class ScreenTracker:
 					(i for i in range(start, i2) if pairing and sameRow(old[i].text, texts[j])), None
 				)
 				if match is None:
-					rows[j] = self._newRow(texts[j], now, restored, texts[j - 1] if j else "")
+					rows[j] = self._newRow(texts[j], now, restored, texts[j - 1] if j else "", paging)
 					if texts[j].strip():
 						created.append(j)
 					continue
@@ -505,12 +511,19 @@ class ScreenTracker:
 			return None
 		return self.vanished.pop(best[1])[1]
 
-	def _newRow(self, text: str, now: float, restored: dict[str, str], above: str = "") -> Row:
+	def _newRow(
+		self,
+		text: str,
+		now: float,
+		restored: dict[str, str],
+		above: str = "",
+		paging: bool = False,
+	) -> Row:
 		row = Row(text, now)
 		if not text.strip() or isRule(text):
 			row.hear()
 			return row
-		before = self._fromVanished(text, now)
+		before = None if paging else self._fromVanished(text, now)
 		if before is not None:
 			grown = before.text != text
 			row = replace(before, text=text, edits=before.edits)
@@ -868,6 +881,8 @@ class VteTerminal(EnhancedTermTypedCharSupport):
 		self._cancelledAt = 0.0
 		self._budget = float(LINE_BUDGET)
 		self._budgetAt = time.monotonic()
+		#: The paging key whose page the budget was last filled again for.
+		self._budgetKeyTime: float | None = None
 		self._caretHistory: collections.deque[tuple[float, int]] = collections.deque(maxlen=CARET_HISTORY)
 		self._screenHistory: collections.deque[tuple[float, str, int | None]] = collections.deque(
 			maxlen=CARET_HISTORY
@@ -1137,6 +1152,16 @@ class VteTerminal(EnhancedTermTypedCharSupport):
 		capacity = max(LINE_BUDGET, len(self._rawRows))
 		self._budget = min(capacity, self._budget + (now - self._budgetAt) * LINES_PER_SECOND)
 		self._budgetAt = now
+		key = lastKey()
+		if (
+			key is not None
+			and key.kind in PAGING_KEYS
+			and key.time != self._budgetKeyTime
+			and now - key.time <= KEY_SECONDS
+		):
+			# A page asked for is heard whole, however much was said just before it.
+			self._budgetKeyTime = key.time
+			self._budget = capacity
 		if self._budget < 1:
 			log.debug("Terminal output is coming faster than it can be spoken; a line was not spoken")
 			return

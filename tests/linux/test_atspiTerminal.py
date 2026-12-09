@@ -382,3 +382,22 @@ def test_typingOverASlowLinkIsEchoed(desktop: DesktopSession):
 	desktop.press("Return")
 	desktop.expect(f"{len(PASSWORD)} characters", "$", since=mark)
 	assertExitedCleanly(desktop, nvda)
+
+
+def test_pagingBackDownTheScrollbackIsRead(desktop: DesktopSession):
+	# Shift+Page Up reads the rows it shows; Shift+Page Down back to the screen paged away from must read
+	# its rows too, though they were on the screen a moment before.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lines 60", "line 60", "$")
+	time.sleep(SETTLE)
+	mark = desktop.mark()
+	desktop.press("shift+Prior")
+	desktop.expect("line 14", "line 37", since=mark)
+	time.sleep(SETTLE)
+	mark = desktop.mark()
+	desktop.press("shift+Next")
+	desktop.expect("line 38", "line 60", "$", since=mark)
+	time.sleep(SETTLE)
+	said = spoken(desktop, mark)
+	assert said == [f"line {n}" for n in range(38, 61)] + ["$"], said
+	assertExitedCleanly(desktop, nvda)
