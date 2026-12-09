@@ -265,9 +265,14 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 			attrs["landmark"] = landmark
 		if roleText := attrs.get("roledescription"):
 			attrs["roleText"] = roleText
-		placeholder = self._getPlaceholderAttribute(attrs, "placeholder-text")
+		placeholder = self._getPlaceholderAttribute(
+			attrs,
+			"placeholder-text" if "placeholder-text" in attrs else "placeholder",
+		)
 		if placeholder is not None:
 			attrs["placeholder"] = placeholder
+		else:
+			attrs.pop("placeholder", None)
 		current = attrs.get("current", "false")
 		try:
 			isCurrent = IsCurrent(current)

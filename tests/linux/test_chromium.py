@@ -1041,3 +1041,71 @@ def test_builtInPdfViewerReadsPagesAndLandmarks(tmp_path: Path):
 		nvda.waitForExit(EXIT_BOUND)
 		assert nvda.process.returncode == 0, nvda.describe()
 		nvda.assertClean(logNames=("nvda.log",))
+
+
+def _startChromiumUri(
+	desktop: DesktopSession,
+	directory: Path,
+	uri: str,
+	title: str,
+	logName: str,
+) -> webSession.FirefoxProcess:
+	profile = directory / "chromium-profile"
+	profile.mkdir(parents=True, exist_ok=True)
+	return chromiumSession._start(
+		desktop,
+		[
+			"chromium",
+			f"--user-data-dir={profile}",
+			*chromiumSession.CHROMIUM_SWITCHES,
+			*chromiumSession._platformSwitches(),
+			uri,
+		],
+		window=f"{title}{chromiumSession.CHROMIUM_TITLE_SUFFIX}",
+		logName=logName,
+	)
+
+
+def test_placeholderReportedInBrowseAndFocusMode(tmp_path: Path):
+	"""Empty web inputs in Chromium report their AT-SPI placeholder in browse and focus mode (#183)."""
+	webSession.requireBrowseLibraries()
+	page = tmp_path / "placeholder.html"
+	page.write_text(
+		"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Placeholder page</title></head>
+<body>
+<h1>Placeholder</h1>
+<p><label for="a">City</label> <input id="a" type="text" placeholder="for example Utrecht"></p>
+<p><label for="b">Note</label> <textarea id="b" placeholder="type a note"></textarea></p>
+<p><label for="c">Search</label> <input id="c" type="search" placeholder="search terms"></p>
+</body></html>
+""",
+		encoding="utf-8",
+	)
+	directory = tmp_path / "run"
+	with DesktopSession(directory / "desktop") as desktop:
+		chromiumSession.clearAccessibilityStatus()
+		nvda = desktop.startNVDA(webSession.BROWSE_CONFIG, env=TIMED_SPEECH)
+		nvda.waitForLog("NVDA initialized", STARTUP_BOUND)
+		browser = _startChromiumUri(
+			desktop,
+			directory,
+			page.as_uri(),
+			"Placeholder page",
+			"chromiumPlaceholder.stderr.txt",
+		)
+		session = Session(desktop, nvda, browser, directory)
+		desktop.expect("heading level 1 Placeholder", since=0, timeout=STARTUP_BOUND)
+		stopReading(session)
+		step(session, "ctrl+Home", "heading level 1 Placeholder")
+		step(session, "e", "City edit for example Utrecht")
+		step(session, "e", "Note edit multi line type a note")
+		step(session, "e", "Search edit search terms")
+		step(session, "ctrl+Home", "heading level 1 Placeholder")
+		step(session, "Tab", "City edit for example Utrecht blank")
+		step(session, "Tab", "Note edit multi line type a note blank")
+		step(session, "Insert+q", "Exit Linda…")
+		desktop.press("Return")
+		nvda.waitForExit(EXIT_BOUND)
+		assert nvda.process.returncode == 0, nvda.describe()
+		nvda.assertClean(logNames=("nvda.log",))

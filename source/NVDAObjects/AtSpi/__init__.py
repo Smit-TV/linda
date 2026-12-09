@@ -930,7 +930,8 @@ class AtSpi(NVDAObject):
 		# Speech asks every focus for it; non-editable controls are short-circuited without D-Bus calls.
 		if self.role not in (Role.EDITABLETEXT, Role.COMBOBOX) and "editable" not in self.atspiStates:
 			return None
-		return self.atspiAttributes.get("placeholder-text") or None
+		attrs = self.atspiAttributes
+		return attrs.get("placeholder-text") or attrs.get("placeholder") or None
 
 	def _get_errorMessage(self) -> str | None:
 		"""The text of what the page names as the error message of a field, as IA2's error relation gives
