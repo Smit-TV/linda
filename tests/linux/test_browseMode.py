@@ -462,6 +462,39 @@ def test_unfocusedWebDialogDoesNotStealFocusOnLoadOrReload(desktop: DesktopSessi
 	quit(desktop, nvda)
 
 
+def test_unfocusableWebDialogFocusesFirstFocusableDescendant(desktop: DesktopSession, tmp_path: Path):
+	"""Activating an unfocusable ARIA dialog focuses its first focusable descendant (#182)."""
+	page = tmp_path / "unfocusableDialog.html"
+	page.write_text(
+		"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Unfocusable dialog page</title></head>
+<body>
+<h1>Outer heading</h1>
+<div id="f" tabindex="0"><div role="dialog" aria-modal="true" aria-label="Cookies">
+<p>We use cookies. <a href="https://example.com/policy">Cookie policy</a></p>
+<button type="button">Reject</button>
+</div></div>
+</body>
+</html>
+""",
+		encoding="utf-8",
+	)
+	nvda = startFirst(desktop)
+	webSession.startFirefox(desktop, str(page))
+	expect(desktop, "Unfocusable dialog page", "heading level 1 Outer heading", since=0, timeout=BUFFER_BOUND)
+	time.sleep(SETTLE)
+	step(desktop, "control+Home", "heading level 1 Outer heading")
+	step(desktop, "o", "Cookies dialog")
+	mark = desktop.mark()
+	desktop.press("Return")
+	expect(desktop, "Cookie policy link", "button Reject", since=mark, timeout=PAGE_BOUND)
+	time.sleep(SETTLE)
+	step(desktop, "control+Home", "We use cookies. link Cookie policy")
+	step(desktop, "b", "Reject button")
+	quit(desktop, nvda)
+
+
 def test_pageThatChanges(desktop: DesktopSession, tmp_path: Path):
 	nvda = browse(
 		desktop,

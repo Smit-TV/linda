@@ -40,6 +40,7 @@ from NVDAObjects.behaviors import (
 	Dialog,
 	EditableTextWithAutoSelectDetection,
 	EditableTextWithoutAutoSelectDetection,
+	FocusableUnfocusableContainer,
 	Notification,
 	ProgressBar,
 	ToolTip,
@@ -440,6 +441,13 @@ class AtSpi(NVDAObject):
 				clsList.append(SpreadsheetCell)
 			if "TableCell" in ifaces:
 				clsList.append(TableCell)
+		if (
+			not isinstance(self, Desktop)
+			and role in (Role.APPLICATION, Role.DIALOG)
+			and "focusable" not in states
+			and self.atspiParentRole != "application"
+		):
+			clsList.append(FocusableUnfocusableContainer)
 		if role == Role.DIALOG and self.atspiRole != "file chooser":
 			# A file chooser's labels are its controls' names, not a message to read as it opens.
 			clsList.append(Dialog)
