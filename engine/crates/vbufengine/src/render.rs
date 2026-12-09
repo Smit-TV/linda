@@ -756,6 +756,11 @@ impl<'a> Renderer<'a> {
         if !name.is_empty() && !name_is_content {
             push_pair(&mut self.attr_buf, &mut n_attrs, "name", name);
         }
+        if role == ROLE_LINK
+            && let Some(uri) = o.link_uri.as_deref().filter(|u| !u.is_empty())
+        {
+            push_pair(&mut self.attr_buf, &mut n_attrs, "value", uri);
+        }
         if !o.description.is_empty() {
             push_pair(&mut self.attr_buf, &mut n_attrs, "description", &o.description);
         }
@@ -1181,6 +1186,10 @@ mod tests {
         let mut r = Renderer::new(&objs, 7, "/a/1", false, &none);
         r.render("/a/1", Ctx::default());
         let s = decoded(&r.out);
+        assert!(
+            s.contains("5:value27:https://example.com/explore"),
+            "link_uri must be emitted as value on link field: {s}"
+        );
         let name = s
             .find("T7:explore")
             .expect("the link's name from its address");
