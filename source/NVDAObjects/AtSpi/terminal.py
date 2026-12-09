@@ -81,6 +81,9 @@ ANIMATION_DECAY_SECONDS = 2.0
 SMALL_EDIT = 12
 #: Seconds after a key within which a change at the caret, or in the line typed in, answers it.
 KEY_SECONDS = 0.5
+#: Seconds after a key within which its own character showing still answers it, as typedChars'
+#: TERMINAL_TYPING_WINDOW: over SSH it shows only once the key has been to the other machine and back.
+LATE_TYPING_SECONDS = 1.5
 #: Seconds a row that vanished is remembered, so that a region erased and written again is not news,
 #: and how many are.
 VANISHED_SECONDS = 3.0
@@ -536,7 +539,10 @@ class ScreenTracker:
 	def _answersKey(self, index: int, row: Row, old: str, new: str, key: Key | None, now: float) -> bool:
 		"""Whether a change to a row is the program showing an edit the user made at the caret, which
 		typing echo and the caret commands speak."""
-		if key is None or now - key.time > KEY_SECONDS or key.kind in ("tab", "modifier"):
+		if key is None or key.kind in ("tab", "modifier"):
+			return False
+		late = now - key.time > KEY_SECONDS
+		if late and not (key.kind == "typing" and now - key.time <= LATE_TYPING_SECONDS):
 			return False
 		if key.kind == "enter":
 			# The last letters typed can be read together with the Enter that followed them.
@@ -551,6 +557,8 @@ class ScreenTracker:
 			and typedNow.endswith(typed)
 			and len(typedNow) <= 4
 		)
+		if late and not isTyping:
+			return False
 		if isTyping:
 			self.typedKey = key
 		if self.caret is not None and index == self.caret[0] and not self.isCaretParked():

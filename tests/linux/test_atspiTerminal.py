@@ -358,3 +358,27 @@ def test_caretMovesOverASlowLink(desktop: DesktopSession):
 	step(desktop, "Left", "b")
 	step(desktop, "Home", "a")
 	assertExitedCleanly(desktop, nvda)
+
+
+def test_typingOverASlowLinkIsEchoed(desktop: DesktopSession):
+	# Over a slow link each letter shows only after the next keys have gone down, and the last some time
+	# after its key: each is still echoed, once and in order, and the last is not read again as output.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lag 800", "$")
+	mark = desktop.mark()
+	for letter in "abcdef":
+		desktop.press(letter, gap=0.1)
+	desktop.expect(*"abcdef", since=mark)
+	time.sleep(SETTLE + 0.8)
+	assert spoken(desktop, mark) == list("abcdef"), spoken(desktop, mark)
+	desktop.press("ctrl+u")
+	# Nor is anything typed at a prompt that does not show it.
+	run(desktop, "secret", "Password:")
+	mark = desktop.mark()
+	for letter in PASSWORD:
+		desktop.press(letter, gap=0.1)
+	time.sleep(SETTLE + 0.8)
+	assert spoken(desktop, mark) == [], spoken(desktop, mark)
+	desktop.press("Return")
+	desktop.expect(f"{len(PASSWORD)} characters", "$", since=mark)
+	assertExitedCleanly(desktop, nvda)
