@@ -846,6 +846,9 @@ class VteTerminal(EnhancedTermTypedCharSupport):
 	#: VTE names every terminal "Terminal", which the role already says; a Windows console is unnamed.
 	name = ""
 	TextInfo = VteTextInfo
+	#: The caret of a program on another machine, as over SSH, moves only once the key has been there and
+	#: back; NVDA waits as long for Windows Terminal's (#19503).
+	_caretMovementTimeoutMultiplier = 3.0
 
 	def initOverlayClass(self) -> None:
 		self._tracker = ScreenTracker()
@@ -912,6 +915,7 @@ class VteTerminal(EnhancedTermTypedCharSupport):
 			beforeRest = beforeText[beforeCaret : None if lineEnd < 0 else lineEnd]
 		if timeout is None:
 			timeout = config.conf["editableText"]["caretMoveTimeoutMs"] / 1000
+		timeout *= self._caretMovementTimeoutMultiplier
 		deadline = time.monotonic() + timeout
 		while True:
 			if isScriptWaiting():
