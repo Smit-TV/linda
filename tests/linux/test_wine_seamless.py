@@ -3468,3 +3468,125 @@ def test_serviceModeBridgeTracksForegroundAndSurvivesExplorerRestart(
 			_killWineserver(prefix)
 			desktop.close()
 			nvda.assertClean()
+
+
+def test_discoveryNonWineCacheSkipsEnvironAndSocketScan(monkeypatch: pytest.MonkeyPatch) -> None:
+	"""Verify _nonWineCache skips repeated cmdline/environ reads and empty scans skip socket/X11 queries."""
+	_ensureSourceOnPath()
+	import types
+	from unittest import mock
+
+	from linuxPlatform.wine import discovery
+
+	srv = mock.MagicMock()
+	srv.infoPath = "/tmp/unused-bridge.json"
+	srv.getSessions.return_value = []
+	disc = discovery.WinePrefixDiscovery(srv)
+
+	procData: dict[int, dict[str, object]] = {
+		200: {
+			"uid": os.getuid(),
+			"stat": (b"200 (bash) S 1 200 200 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 1000 1 1 0"),
+			"comm": b"bash\n",
+			"exe": "/usr/bin/bash",
+			"cmdline": b"/usr/bin/bash\x00",
+			"environ": b"HOME=/tmp\x00",
+		},
+		201: {
+			"uid": os.getuid(),
+			"stat": (b"201 (python3) S 1 201 201 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 2000 1 1 0"),
+			"comm": b"python3\n",
+			"exe": "/usr/bin/python3",
+			"cmdline": b"python3\x00helper.exe\x00",
+			"environ": b"PATH=/usr/bin\x00",
+		},
+	}
+	readCalls: list[str] = []
+	origListdir = os.listdir
+	origStat = os.stat
+
+	def fakeListdir(path: object = "/proc") -> list[str]:
+		if str(path) == "/proc":
+			return [str(p) for p in procData]
+		return origListdir(path)  # type: ignore[arg-type]
+
+	def fakeStat(path: object, *args: object, **kwargs: object) -> object:
+		parts = str(path).split("/")
+		if len(parts) == 3 and parts[1] == "proc" and parts[2].isdigit():
+			pid = int(parts[2])
+			if pid in procData:
+				return types.SimpleNamespace(st_uid=procData[pid]["uid"])
+			raise FileNotFoundError(str(path))
+		return origStat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+	def fakeReadBytes(path: str) -> bytes | None:
+		readCalls.append(path)
+		parts = path.split("/")
+		if len(parts) == 4 and parts[1] == "proc":
+			pid = int(parts[2])
+			return procData.get(pid, {}).get(parts[3])  # type: ignore[return-value]
+		return None
+
+	def fakeReadLinkSafe(path: str) -> str:
+		parts = path.split("/")
+		if len(parts) == 4 and parts[1] == "proc":
+			pid = int(parts[2])
+			return str(procData.get(pid, {}).get(parts[3], ""))
+		return ""
+
+	monkeypatch.setattr(os, "listdir", fakeListdir)
+	monkeypatch.setattr(os, "stat", fakeStat)
+	monkeypatch.setattr(discovery, "_readBytes", fakeReadBytes)
+	monkeypatch.setattr(discovery, "_readLinkSafe", fakeReadLinkSafe)
+
+	parseCmdlineSpy = mock.MagicMock(wraps=discovery._parseCmdline)
+	parseEnvironSpy = mock.MagicMock(wraps=discovery._parseEnviron)
+	monkeypatch.setattr(discovery, "_parseCmdline", parseCmdlineSpy)
+	monkeypatch.setattr(discovery, "_parseEnviron", parseEnvironSpy)
+
+	# 1. Initial scan: bash does not need environ; python3 with .exe arg checks environ once.
+	assert disc._scanProc() == []
+	assert set(disc._nonWineCache) == {200, 201}
+	assert "/proc/200/environ" not in readCalls
+	assert "/proc/201/environ" in readCalls
+	assert parseCmdlineSpy.call_count == 2
+	assert parseEnvironSpy.call_count == 1
+
+	# 2. Second scan: cached non-Wine processes skip both cmdline and environ reads/parsing.
+	readCalls.clear()
+	parseCmdlineSpy.reset_mock()
+	parseEnvironSpy.reset_mock()
+	assert disc._scanProc() == []
+	assert not any(p.endswith(("/cmdline", "/environ")) for p in readCalls)
+	assert parseCmdlineSpy.call_count == 0
+	assert parseEnvironSpy.call_count == 0
+
+	# 3. Changing (startTime, comm, exe) for cached pid 201 invalidates cache and detects Wine.
+	procData[201] = {
+		"uid": os.getuid(),
+		"stat": (b"201 (wine64) S 1 201 201 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 2000 1 1 0"),
+		"comm": b"wine64\n",
+		"exe": "/usr/bin/wine64",
+		"cmdline": b"wine64\x00app.exe\x00",
+		"environ": b"WINEPREFIX=/tmp/pfx\x00",
+	}
+	entries = disc._scanProc()
+	assert [e.pid for e in entries] == [201]
+	assert 201 not in disc._nonWineCache
+	assert 200 in disc._nonWineCache
+
+	# 4. Exited PIDs are pruned from _nonWineCache.
+	procData.clear()
+	assert disc._scanProc() == []
+	assert disc._nonWineCache == {}
+
+	# 5. _discoverPrefixes returns [] cleanly without querying sockets or X11 when no Wine is running.
+	disc._hasActiveWine = True
+	socketSpy = mock.MagicMock(side_effect=AssertionError("_liveWineServerSocketStats should not run"))
+	activeWinSpy = mock.MagicMock(side_effect=AssertionError("_activeWindowPid should not run"))
+	monkeypatch.setattr(discovery, "_liveWineServerSocketStats", socketSpy)
+	monkeypatch.setattr(discovery, "_activeWindowPid", activeWinSpy)
+	assert disc._discoverPrefixes() == []
+	assert disc._hasActiveWine is False
+	socketSpy.assert_not_called()
+	activeWinSpy.assert_not_called()
