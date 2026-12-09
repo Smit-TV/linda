@@ -1154,3 +1154,51 @@ def test_samePageLinksInChromium(tmp_path: Path):
 		nvda.waitForExit(EXIT_BOUND)
 		assert nvda.process.returncode == 0, nvda.describe()
 		nvda.assertClean(logNames=("nvda.log",))
+
+
+def test_textareaLastLineReadWhenCaretMovesToEndOfTextContent(tmp_path: Path):
+	"""Moving to the end of a non-newline-terminated final line reads that line instead of 'blank' (#185)."""
+	webSession.requireBrowseLibraries()
+	page = tmp_path / "lastLine.html"
+	page.write_text(
+		"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Last line editor</title></head>
+<body>
+<h1>Editor</h1>
+<p><label for="ed">Code</label> <textarea id="ed" rows="5" cols="30"></textarea></p>
+</body></html>
+""",
+		encoding="utf-8",
+	)
+	directory = tmp_path / "run"
+	with DesktopSession(directory / "desktop") as desktop:
+		chromiumSession.clearAccessibilityStatus()
+		nvda = desktop.startNVDA(webSession.BROWSE_CONFIG, env=TIMED_SPEECH)
+		nvda.waitForLog("NVDA initialized", STARTUP_BOUND)
+		browser = _startChromiumUri(
+			desktop,
+			directory,
+			page.as_uri(),
+			"Last line editor",
+			"chromiumLastLine.stderr.txt",
+		)
+		session = Session(desktop, nvda, browser, directory)
+		desktop.expect("heading level 1 Editor", since=0, timeout=STARTUP_BOUND)
+		stopReading(session)
+		step(session, "e", "Code edit multi line")
+		step(session, "Return", "Focus mode")
+		desktop.typeText("a")
+		desktop.press("Return")
+		desktop.typeText("b")
+		time.sleep(SETTLE)
+		step(session, "Up", "a")
+		desktop.press("End")
+		time.sleep(SETTLE)
+		step(session, "Down", "b")
+		step(session, "Up", "a")
+		step(session, "ctrl+Down", "b")
+		step(session, "Insert+q", "Exit Linda…")
+		desktop.press("Return")
+		nvda.waitForExit(EXIT_BOUND)
+		assert nvda.process.returncode == 0, nvda.describe()
+		nvda.assertClean(logNames=("nvda.log",))
