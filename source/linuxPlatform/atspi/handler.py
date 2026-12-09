@@ -502,6 +502,40 @@ def _isX11ActiveWindow(window: Node, states: frozenset[str]) -> bool:
 		return False
 
 
+def _x11ActiveProcesses() -> frozenset[int] | None:
+	"""The processes the window X11's _NET_ACTIVE_WINDOW names may be of: the one it says it is of, and
+	the one the X server has for its client. None where X11 cannot say, as on Wayland, while no window is
+	active, or when a Windows program's window under Wine is, which is found through Wine."""
+	from linuxPlatform import displayServer, x11Windows
+	from linuxPlatform.wine import arbitrator as wineArbitrator
+
+	if displayServer.kind() != "x11":
+		return None
+	windowId = x11Windows.activeWindow()
+	if not windowId:
+		return None
+	said = x11Windows.processID(windowId)
+	if (said and wineArbitrator.isWineLinuxPid(said)) or wineArbitrator._isExeWmClass(
+		x11Windows.windowClass(windowId)
+	):
+		return None
+	found = frozenset(pid for pid in (said, x11Windows.clientProcessID(windowId)) if pid and pid > 0)
+	return found or None
+
+
+def _activeElsewhere(window: Node, x11Active: frozenset[int] | None) -> bool:
+	"""Whether window is a frame that says it is active while the X server has a window of another
+	program active: Chromium and Electron go on saying so of a window hidden to the system tray, as
+	Bitwarden's is, and the focus would be pulled into a program not on the screen.
+
+	:param x11Active: The processes of X11's active window, as _x11ActiveProcesses gives them.
+	"""
+	if x11Active is None or client().role(window) != "frame":
+		return False
+	processID = processIDOf(window)
+	return bool(processID) and processID not in x11Active
+
+
 def _scanForActiveWindow() -> Node | None:
 	"""The top-level that says it is active, asking every application that answers.
 
@@ -510,17 +544,23 @@ def _scanForActiveWindow() -> Node | None:
 	just answered slowly is asked last: marco's switcher is found active after it.
 
 	On X11, if no AT-SPI top-level carries the "active" state (as with GTK 4.14 dialogs such as zenity
-	on Ubuntu 24.04), falls back to a showing top-level belonging to _NET_ACTIVE_WINDOW's PID.
+	on Ubuntu 24.04), falls back to a showing top-level belonging to _NET_ACTIVE_WINDOW's PID. A frame
+	that says it is active while the X server has another program's window active is passed over.
 	"""
 	from linuxPlatform.wine import arbitrator as wineArbitrator
 
 	c = client()
 	apps = applications()
 	apps.sort(key=lambda app: _clientModule.answeredSlowlyWithin(app.busName, BUSY_SECONDS))
+	x11Active = _x11ActiveProcesses()
 	for app in apps:
 		try:
 			for window in c.children(app):
-				if "active" in c.states(window) and not wineArbitrator.shouldSuppressAtspiNode(window):
+				if (
+					"active" in c.states(window)
+					and not wineArbitrator.shouldSuppressAtspiNode(window)
+					and not _activeElsewhere(window, x11Active)
+				):
 					return window
 		except NodeGone:
 			continue
