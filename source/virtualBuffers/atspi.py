@@ -227,7 +227,9 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 			role = Role.ARTICLE
 		elif role in (Role.GROUPING, Role.SECTION) and xmlRoles[0] == "figure":
 			role = Role.FIGURE
-		elif role in (Role.LANDMARK, Role.SECTION) and xmlRoles[0] == "region":
+		elif (role in (Role.LANDMARK, Role.SECTION) and xmlRoles[0] == "region") or (
+			role == Role.LANDMARK and not xmlRoles[0]
+		):
 			role = Role.REGION
 		elif xmlRoles[0] == "switch":
 			role = Role.SWITCH
@@ -679,7 +681,9 @@ class AtSpiBuffer(VirtualBuffer):
 		if vbufUpdates is not None:
 			vbufUpdates.register(self)
 		self._takeFocus()
-		if info.get("busy") and vbufUpdates is not None:
+		if (
+			info.get("busy") or vbufLib.lib().VBuf_getTextLength(handle) == 0
+		) and vbufUpdates is not None:
 			import wx
 
 			self._loadHoldUntil = time.monotonic() + LOAD_HOLD_SECONDS
