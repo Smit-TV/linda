@@ -50,6 +50,7 @@
             dbus-fast
             detect-secrets
             diff-match-patch
+            evdev
             fast-diff-match-patch
             fuzzysearch
             # With markdown-link-attr-modifier, mdx-gh-links, mdx-truly-sane-lists

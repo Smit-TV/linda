@@ -17,8 +17,10 @@ class Feature(Enum):
 	SCREEN_CURTAIN = auto()
 	#: The Visual Highlight vision enhancement provider.
 	VISUAL_HIGHLIGHT = auto()
-	#: Clicking, moving and finding the mouse pointer, and the object under it.
+	#: Querying and following the pointer, and finding the object under it.
 	POINTER = auto()
+	#: Sending mouse clicks and moves. Wayland supports injection through a virtual input device.
+	MOUSE_INJECTION = auto()
 	#: Following the pointer as it moves, and the audio coordinates it plays.
 	MOUSE_TRACKING = auto()
 

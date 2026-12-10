@@ -5260,15 +5260,15 @@ platformFeatures.hideUnsupportedScripts(
 		"toggleScreenCurtain": Feature.SCREEN_CURTAIN,
 		"reportScreenCurtainState": Feature.SCREEN_CURTAIN,
 		"activateVisionSettingsDialog": Feature.VISUAL_HIGHLIGHT,
-		"leftMouseClick": Feature.POINTER,
-		"rightMouseClick": Feature.POINTER,
-		"toggleLeftMouseButton": Feature.POINTER,
-		"toggleRightMouseButton": Feature.POINTER,
-		"mouseScrollUp": Feature.POINTER,
-		"mouseScrollDown": Feature.POINTER,
-		"mouseScrollLeft": Feature.POINTER,
-		"mouseScrollRight": Feature.POINTER,
-		"moveMouseToNavigatorObject": Feature.POINTER,
+		"leftMouseClick": Feature.MOUSE_INJECTION,
+		"rightMouseClick": Feature.MOUSE_INJECTION,
+		"toggleLeftMouseButton": Feature.MOUSE_INJECTION,
+		"toggleRightMouseButton": Feature.MOUSE_INJECTION,
+		"mouseScrollUp": Feature.MOUSE_INJECTION,
+		"mouseScrollDown": Feature.MOUSE_INJECTION,
+		"mouseScrollLeft": Feature.MOUSE_INJECTION,
+		"mouseScrollRight": Feature.MOUSE_INJECTION,
+		"moveMouseToNavigatorObject": Feature.MOUSE_INJECTION,
 		"moveNavigatorObjectToMouse": Feature.POINTER,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
 		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,
@@ -5276,7 +5276,7 @@ platformFeatures.hideUnsupportedScripts(
 	},
 	# A key a person knows for one of these says why nothing happens, rather than reaching the program:
 	# numpad slash would type a slash.
-	keepGestures={Feature.POINTER, Feature.MOUSE_TRACKING, Feature.SCREEN_CURTAIN},
+	keepGestures={Feature.POINTER, Feature.MOUSE_INJECTION, Feature.MOUSE_TRACKING, Feature.SCREEN_CURTAIN},
 )
 
 #: The single global commands instance.

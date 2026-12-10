@@ -171,7 +171,7 @@ if get_option('program')
   # What the Linux side imports beyond the standard library, and the GObject typelibs it asks for.
   # The last five are the Markdown extensions md2html builds the user guide with.
   modules = [
-    'bleak', 'configobj', 'cryptography', 'detect_secrets', 'fast_diff_match_patch', 'fuzzysearch',
+    'bleak', 'configobj', 'cryptography', 'detect_secrets', 'evdev', 'fast_diff_match_patch', 'fuzzysearch',
     'gi', 'louis', 'lxml', 'markdown', 'nh3', 'pyphen', 'regex', 'requests', 'schedule',
     'serial', 'url_normalize', 'wx', 'xkbcommon', 'Xlib',
     'l2m4m', 'markdown_link_attr_modifier', 'mdx_gh_links', 'mdx_truly_sane_lists', 'pymdownx',

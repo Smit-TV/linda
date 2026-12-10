@@ -221,7 +221,11 @@ def executeMouseMoveEvent(x, y):
 	oldMouseObject = api.getMouseObject()
 	mouseObject = desktopObject.objectFromPoint(x, y)
 
-	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
+	if (
+		_linuxPointer.isAvailable()
+		and config.conf["mouse"]["audioCoordinatesOnMouseMove"]
+		and not oldMouseObject.sleepMode
+	):
 		playAudioCoordinates(
 			x,
 			y,
@@ -295,6 +299,9 @@ def terminate():
 		unlockRightMouseButton()
 	scrBmpObj = None
 	_linuxPointer.stopWatching()
+	from linuxPlatform import waylandMouse
+
+	waylandMouse.close()
 	winInputHook.terminate()
 	_shapeTimer.Stop()
 	_shapeTimer = None

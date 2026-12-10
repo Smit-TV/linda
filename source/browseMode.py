@@ -722,7 +722,7 @@ class BrowseModeTreeInterceptor(treeInterceptorHandler.TreeInterceptor):
 		"""
 		from linuxPlatform import pointer
 
-		canClick = pointer.isAvailable()
+		canClick = pointer.canInject()
 		desktop = api.getDesktopObject()
 		# A walk that reaches the root has had every action fail, and under a compositor no element has
 		# a location to climb out at, so without the pointer that is where it ends. Never climb onto the
@@ -747,10 +747,11 @@ class BrowseModeTreeInterceptor(treeInterceptorHandler.TreeInterceptor):
 				_sayCannotClick()
 				break
 			log.debugWarning("Clicking with mouse")
-			oldX, oldY = winUser.getCursorPos()
+			oldPosition = winUser.getCursorPos() if pointer.isAvailable() else None
 			winUser.setCursorPos(*location.center)
 			mouseHandler.doPrimaryClick()
-			winUser.setCursorPos(oldX, oldY)
+			if oldPosition is not None:
+				winUser.setCursorPos(*oldPosition)
 			break
 		else:
 			if tried and not canClick:

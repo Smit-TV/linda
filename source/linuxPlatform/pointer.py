@@ -76,6 +76,15 @@ def isAvailable() -> bool:
 	return displayServer.kind() == "x11"
 
 
+def canInject() -> bool:
+	"""Whether Linda can move the pointer and send mouse input in this session."""
+	if isAvailable():
+		return True
+	from linuxPlatform import waylandMouse
+
+	return waylandMouse.canInject()
+
+
 def _connection():
 	"""The connection events are sent on, opened at first use; call with _lock held."""
 	global _display
@@ -130,6 +139,10 @@ def _button(connection, button: int, down: bool) -> None:
 
 def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) -> None:
 	"""Do what user32.mouse_event does with these arguments, at the pointer on the X display."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.mouseEvent(flags, dx, dy, data)
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -170,6 +183,10 @@ def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) 
 def moveTo(x: int, y: int) -> None:
 	"""Move the pointer to (x, y) on the screen, as SetPhysicalCursorPos does, and as a mouse moves it,
 	so that applications hear it come."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.moveTo(x, y)
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -241,6 +258,10 @@ def keyState(vkCode: int) -> int:
 
 	NVDA asks to know whether it locked a button, which it cannot have done before it sent anything,
 	so until then the display is left alone: NVDA asks at exit too."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.keyState(vkCode)
 	if _display is None:
 		return 0
 	try:
