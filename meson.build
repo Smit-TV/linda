@@ -385,6 +385,12 @@ print("; ".join(missing))
     'LINDA_LIBLOUIS_VERSION': louis.version(),
     'LINDA_LOUIS_LIB_DIR': louis_lib_dir,
   })
+  # Name each library too: the per-library variables win over LINDA_LIB_DIR, and the Nix dev shell
+  # exports them for its own build, which would otherwise be loaded in place of this one.
+  lib_dir = prebuilt == '' ? meson.current_build_dir() : prebuilt
+  build_env.set('LINDA_VBUF_LIB', lib_dir / 'libnvdaVbuf.so')
+  build_env.set('LINDA_VBUF_ENGINE', lib_dir / 'libbre_vbuf.so')
+  build_env.set('LINDA_PWSINK_LIB', lib_dir / 'libpwsink.so')
   if wine_dev_dir != ''
     build_env.set('LINDA_WINE_DIR', wine_dev_dir)
   endif
