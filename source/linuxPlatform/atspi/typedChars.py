@@ -13,6 +13,7 @@ character, whatever the field holds.
 import ctypes
 import threading
 import time
+import unicodedata
 from collections import deque
 from collections.abc import Callable
 from difflib import SequenceMatcher
@@ -31,6 +32,10 @@ TYPING_WINDOW = 0.5
 #: what the key before did, as one that refilters a long list on each key is, inserts it well after
 #: TYPING_WINDOW, often after the next key, a Tab or a Backspace, has gone down.
 LATE_TYPING_WINDOW = 3.0
+#: Seconds after a key goes down within which a character a terminal shows may still be the one it
+#: typed. Over SSH a character shows only once its key has been to the other machine and back, by
+#: when the next keys may have gone down.
+TERMINAL_TYPING_WINDOW = 1.5
 #: Milliseconds to wait for AT-SPI object:text-changed:insert before falling back to keyboard echo
 #: on non-protected, non-terminal controls that never emit text-changed (issue #67).
 KEY_FALLBACK_MS = 80
@@ -354,9 +359,29 @@ def _typedPart(text: str, key) -> str:
 	not yet counted as text together with the character typed after it, as " x", when a program has
 	drawn a prompt ending in a space and moved the cursor away and back."""
 	typed = key.text if key is not None else ""
-	if not typed or typed.isspace() or len(text) <= len(typed) or not text.endswith(typed):
+	if not typed or typed.isspace() or len(text) <= len(typed):
+		return text
+	if not text.endswith(typed):
+		# After a dead key the key's letter comes with an accent on it, as ť for t.
+		if _isKeysCharacter(text[-1], typed) and text[:-1].isspace():
+			return text[-1]
 		return text
 	return typed if text[: -len(typed)].isspace() else text
+
+
+def _isKeysCharacter(text: str, typed: str) -> bool:
+	"""Whether text is the character a key that types typed made: typed itself, or, after a dead key,
+	typed with an accent on it, as a caron and t make ť. The key itself tells only its own letter."""
+	if text == typed:
+		return True
+	if len(text) != 1 or len(typed) != 1:
+		return False
+	decomposed = unicodedata.normalize("NFD", text)
+	return (
+		len(decomposed) > 1
+		and decomposed[0] == typed
+		and all(unicodedata.combining(mark) for mark in decomposed[1:])
+	)
 
 
 def _noteTextChangeNode(objNode, focusNode, inside: bool) -> None:
@@ -385,6 +410,22 @@ def _keyTyping(text: str):
 	return None
 
 
+def _keyTypingInTerminal(removed: str | None, inserted: str):
+	"""The key that typed what a change to a terminal shows: the oldest of the last
+	TERMINAL_TYPING_WINDOW seconds' keys whose character it is, of those after the last key echoed. Over
+	a slow link the character shows only after the next keys have gone down, and each key's after the
+	one before."""
+	now = time.monotonic()
+	for key in list(_typingKeys):
+		if (
+			now - key.time <= TERMINAL_TYPING_WINDOW
+			and (echoedKeyTime is None or key.time > echoedKeyTime)
+			and _typedInTerminal(removed, inserted, key) is not None
+		):
+			return key
+	return None
+
+
 def _typedInTerminal(removed: str | None, inserted: str, key) -> str | None:
 	"""What a key typed in a terminal, out of a change, or None. VTE reports everything from the first
 	to the last difference on its screen as one change, so a typed letter comes with a spinner or a
@@ -396,11 +437,15 @@ def _typedInTerminal(removed: str | None, inserted: str, key) -> str | None:
 		return typed if removed is None and inserted == typed else None
 	if removed is None:
 		inserted = _typedPart(inserted, key)
-		return inserted if inserted == typed or inserted in MASKS else None
+		return inserted if _isKeysCharacter(inserted, typed) or inserted in MASKS else None
 	found = []
 	for tag, i1, i2, j1, j2 in SequenceMatcher(None, removed, inserted, autojunk=False).get_opcodes():
 		added = inserted[j1:j2].strip()
-		if tag != "equal" and not removed[i1:i2].strip() and (added == typed or added in MASKS):
+		if (
+			tag != "equal"
+			and not removed[i1:i2].strip()
+			and (_isKeysCharacter(added, typed) or added in MASKS)
+		):
 			found.append(added)
 	return found[0] if len(found) == 1 else None
 
@@ -595,7 +640,12 @@ def handleTextChange(
 	if time.monotonic() < _syntheticUntil and not typingNow:
 		return
 	terminal = getattr(focus, "role", None) == _terminalRole()
-	typedBy = None if text is None or focus.isProtected or terminal else _keyTyping(text)
+	if text is None or focus.isProtected:
+		typedBy = None
+	elif terminal:
+		typedBy = _keyTypingInTerminal(removed, text)
+	else:
+		typedBy = _keyTyping(text)
 	if typedBy is not None:
 		key = typedBy
 	elif key is not None and (not typingNow or (not terminal and _wasEchoed(key))):

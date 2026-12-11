@@ -158,12 +158,14 @@ def test_loadSaysAllThenReadsByLineCharacterAndWord(desktop: DesktopSession, tmp
 		"basic.html",
 		"Basic page",
 		"heading level 1 Basic page",
-		"The first paragraph has link a link to the contact section on this page.",
+		"The first paragraph has same page link a link to the contact section on this page.",
 		"content info landmark heading level 2 Contact",
 		"Write to us.",
 	)
 	step(desktop, "control+Home", "heading level 1 Basic page")
-	step(desktop, "Down", "The first paragraph has link a link to the contact section on this page.")
+	step(
+		desktop, "Down", "The first paragraph has same page link a link to the contact section on this page."
+	)
 	step(desktop, "Up", "heading level 1 Basic page")
 	step(desktop, "h", "main landmark Text heading level 2")
 	step(desktop, "Down", "An emoji  grinning face  sits in this sentence.")
@@ -179,20 +181,24 @@ def test_loadSaysAllThenReadsByLineCharacterAndWord(desktop: DesktopSession, tmp
 def test_quickNavigationAndRefresh(desktop: DesktopSession, tmp_path: Path):
 	nvda = browse(desktop, tmp_path, "basic.html", "Basic page", "heading level 1 Basic page", "Write to us.")
 	step(desktop, "control+Home", "heading level 1 Basic page")
-	step(desktop, "p", "The first paragraph has link a link to the contact section on this page.")
+	step(desktop, "p", "The first paragraph has same page link a link to the contact section on this page.")
 	step(desktop, "p", "main landmark An emoji  grinning face  sits in this sentence.")
-	step(desktop, "shift+p", "The first paragraph has link a link to the contact section on this page.")
+	step(
+		desktop,
+		"shift+p",
+		"The first paragraph has same page link a link to the contact section on this page.",
+	)
 	step(desktop, "shift+p", "no previous text paragraph")
 	step(desktop, "control+Home", "heading level 1 Basic page")
 	step(desktop, "h", "main landmark Text heading level 2")
 	step(desktop, "shift+h", "Basic page heading level 1")
 	step(desktop, "2", "main landmark Text heading level 2")
 	step(desktop, "control+Home", "heading level 1 Basic page")
-	step(desktop, "k", "a link to the contact section link")
+	step(desktop, "k", "a link to the contact section same page link")
 	step(desktop, "k", "Pages navigation landmark list with 2 items The second page link")
-	step(desktop, "shift+k", "a link to the contact section link")
+	step(desktop, "shift+k", "a link to the contact section same page link")
 	step(desktop, "u", "Pages navigation landmark list with 2 items The second page link")
-	step(desktop, "v", "This page again visited link")
+	step(desktop, "v", "This page again visited same page link")
 	step(desktop, "d", "main landmark…")
 	step(desktop, "q", "block quote…")
 	step(desktop, "s", "separator")
@@ -233,12 +239,12 @@ def test_quickNavigationAndRefresh(desktop: DesktopSession, tmp_path: Path):
 def test_followingLinks(desktop: DesktopSession, tmp_path: Path):
 	nvda = browse(desktop, tmp_path, "usable.html", "Usable page", "heading level 1 Welcome", "Write to us.")
 	step(desktop, "control+Home", "heading level 1 Welcome")
-	step(desktop, "k", "the news link")
+	step(desktop, "k", "the news same page link")
 	# Firefox moves its caret to the target, and the buffer follows.
 	step(desktop, "Return", "heading level 2 News")
 	step(desktop, "control+Home", "heading level 1 Welcome")
 	# Firefox marks a link to a place on the page visited once it is followed.
-	step(desktop, "k", "the news visited link")
+	step(desktop, "k", "the news visited same page link")
 	step(desktop, "k", "the second page link")
 	mark = desktop.mark()
 	step(
@@ -334,7 +340,7 @@ def test_pageStillLoadingIsReadWhole(desktop: DesktopSession):
 		expect(
 			desktop,
 			"Slow page…",
-			"link Skip to the content",
+			"same page link Skip to the content",
 			"main landmark heading level 1 Arrived late",
 			"The last paragraph of the slow page.",
 			since=0,
@@ -462,6 +468,39 @@ def test_unfocusedWebDialogDoesNotStealFocusOnLoadOrReload(desktop: DesktopSessi
 	quit(desktop, nvda)
 
 
+def test_unfocusableWebDialogFocusesFirstFocusableDescendant(desktop: DesktopSession, tmp_path: Path):
+	"""Activating an unfocusable ARIA dialog focuses its first focusable descendant (#182)."""
+	page = tmp_path / "unfocusableDialog.html"
+	page.write_text(
+		"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Unfocusable dialog page</title></head>
+<body>
+<h1>Outer heading</h1>
+<div id="f" tabindex="0"><div role="dialog" aria-modal="true" aria-label="Cookies">
+<p>We use cookies. <a href="https://example.com/policy">Cookie policy</a></p>
+<button type="button">Reject</button>
+</div></div>
+</body>
+</html>
+""",
+		encoding="utf-8",
+	)
+	nvda = startFirst(desktop)
+	webSession.startFirefox(desktop, str(page))
+	expect(desktop, "Unfocusable dialog page", "heading level 1 Outer heading", since=0, timeout=BUFFER_BOUND)
+	time.sleep(SETTLE)
+	step(desktop, "control+Home", "heading level 1 Outer heading")
+	step(desktop, "o", "Cookies dialog")
+	mark = desktop.mark()
+	desktop.press("Return")
+	expect(desktop, "Cookie policy link", "button Reject", since=mark, timeout=PAGE_BOUND)
+	time.sleep(SETTLE)
+	step(desktop, "control+Home", "We use cookies. link Cookie policy")
+	step(desktop, "b", "Reject button")
+	quit(desktop, nvda)
+
+
 def test_pageThatChanges(desktop: DesktopSession, tmp_path: Path):
 	nvda = browse(
 		desktop,
@@ -477,7 +516,7 @@ def test_pageThatChanges(desktop: DesktopSession, tmp_path: Path):
 	time.sleep(SETTLE)
 	if not UPDATES_ARRIVE:
 		hook(desktop, "rerender", "button Add paragraph")
-	step(desktop, "Down", "Added paragraph 1 with link a new link dot")
+	step(desktop, "Down", "Added paragraph 1 with same page link a new link dot")
 	quit(desktop, nvda)
 
 
@@ -542,3 +581,44 @@ def test_aDocumentTheEngineCannotRenderIsReadWithoutBrowseMode(desktop: DesktopS
 	log = (nvda.directory / "nvda.log").read_text()
 	assert log.count("The engine could not render the document") == 1, log
 	assert "Traceback" not in log
+
+
+ALT_GESTURE_PLUGIN = """
+import globalPluginHandler
+import ui
+
+
+class GlobalPlugin(globalPluginHandler.GlobalPlugin):
+	def script_altMenuTest(self, gesture):
+		ui.message("Alt shortcut script")
+
+	__gestures = {"kb:alt+f12": "altMenuTest"}
+"""
+
+
+def test_altGestureDoesNotOpenMenuBarOnAltRelease(desktop: DesktopSession):
+	webSession.requireBrowseLibraries()
+	hooks = hooksDirectory(desktop.directory)
+	(hooks / "globalPlugins" / "altMenuTest.py").write_text(ALT_GESTURE_PLUGIN)
+	webSession.startFirefox(desktop, "basic.html")
+	webSession.waitForDocument("Basic page")
+	nvda = desktop.startNVDA(webSession.BROWSE_CONFIG, env={"LINDA_TEST_HOOKS_DIR": str(hooks)})
+	expect(desktop, "Basic page", since=0, timeout=BUFFER_BOUND)
+	time.sleep(SETTLE)
+	step(desktop, "control+Home", "heading level 1 Basic page")
+	# Verify that releasing Alt after an Alt-modified NVDA gesture does not open Firefox's menu bar
+	# (#181): focus must stay in the document rather than moving to a menu bar item like File.
+	mark = desktop.mark()
+	desktop.press("alt+F12")
+	expect(desktop, "Alt shortcut script", since=mark, timeout=PAGE_BOUND)
+	time.sleep(SETTLE)
+	spoken = " ".join(desktop.spokenSince(mark)).lower()
+	assert "menu" not in spoken and "file" not in spoken, spoken
+	step(
+		desktop, "Down", "The first paragraph has same page link a link to the contact section on this page."
+	)
+	# Also verify a bare Alt press still opens Firefox's menu bar so the check above is meaningful.
+	mark = desktop.mark()
+	desktop.press("Alt_L")
+	expect(desktop, "Menu Bar tool bar", "File sub Menu…", since=mark, timeout=PAGE_BOUND)
+	quit(desktop, nvda)

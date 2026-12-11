@@ -323,3 +323,97 @@ def test_deleteAnnouncesNextCharacterPromptly(desktop: DesktopSession):
 		time.sleep(SETTLE)
 
 	assertExitedCleanly(desktop, nvda)
+
+
+def test_titleChangesAreNotSpoken(desktop: DesktopSession):
+	# VTE describes the terminal by its window title; a spinner in the title, as Claude Code turns every
+	# second while it works, must not be read out each time it turns.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	mark = desktop.mark()
+	said = run(desktop, "spin", "done", "$")
+	assert not [text for text in spoken(desktop, mark) if "Working" in text], said
+	# The title is still there to be asked for.
+	mark = desktop.mark()
+	desktop.press("Insert+t")
+	deadline = time.monotonic() + 5
+	while not any("Working" in text for text in spoken(desktop, mark)):
+		assert time.monotonic() < deadline, spoken(desktop, mark)
+		time.sleep(0.02)
+	assertExitedCleanly(desktop, nvda)
+
+
+def test_caretMovesOverASlowLink(desktop: DesktopSession):
+	# Over SSH the caret moves only once a key has reached the other machine and the answer come back,
+	# which takes longer than a caret in a local edit field is waited for; the arrows must still read
+	# where it went, not where it was.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lag 200", "$")
+	# One letter at a time: typing faster than the link answers is another matter.
+	for letter in "abc":
+		mark = desktop.mark()
+		desktop.typeText(letter)
+		desktop.expect(letter, since=mark)
+	time.sleep(SETTLE)
+	step(desktop, "Left", "c")
+	step(desktop, "Left", "b")
+	step(desktop, "Home", "a")
+	assertExitedCleanly(desktop, nvda)
+
+
+def test_typingOverASlowLinkIsEchoed(desktop: DesktopSession):
+	# Over a slow link each letter shows only after the next keys have gone down, and the last some time
+	# after its key: each is still echoed, once and in order, and the last is not read again as output.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lag 800", "$")
+	mark = desktop.mark()
+	for letter in "abcdef":
+		desktop.press(letter, gap=0.1)
+	desktop.expect(*"abcdef", since=mark)
+	time.sleep(SETTLE + 0.8)
+	assert spoken(desktop, mark) == list("abcdef"), spoken(desktop, mark)
+	desktop.press("ctrl+u")
+	# Nor is anything typed at a prompt that does not show it.
+	run(desktop, "secret", "Password:")
+	mark = desktop.mark()
+	for letter in PASSWORD:
+		desktop.press(letter, gap=0.1)
+	time.sleep(SETTLE + 0.8)
+	assert spoken(desktop, mark) == [], spoken(desktop, mark)
+	desktop.press("Return")
+	desktop.expect(f"{len(PASSWORD)} characters", "$", since=mark)
+	assertExitedCleanly(desktop, nvda)
+
+
+def test_pagingBackDownTheScrollbackIsRead(desktop: DesktopSession):
+	# Shift+Page Up reads the rows it shows; Shift+Page Down back to the screen paged away from must read
+	# its rows too, though they were on the screen a moment before.
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	run(desktop, "lines 60", "line 60", "$")
+	time.sleep(SETTLE)
+	mark = desktop.mark()
+	desktop.press("shift+Prior")
+	desktop.expect("line 14", "line 37", since=mark)
+	time.sleep(SETTLE)
+	mark = desktop.mark()
+	desktop.press("shift+Next")
+	desktop.expect("line 38", "line 60", "$", since=mark)
+	time.sleep(SETTLE)
+	said = spoken(desktop, mark)
+	assert said == [f"line {n}" for n in range(38, 61)] + ["$"], said
+	assertExitedCleanly(desktop, nvda)
+
+
+def test_wrappedRowScrollingOffTheTopIsNotReadAgain(desktop: DesktopSession):
+	# A line many rows wide, as gcc -v prints, loses its first rows as later commands scroll the screen,
+	# and VTE's text then starts part way into it: that is not new output (issue 189).
+	nvda = startTerminal(desktop, SESSION_CONFIG)
+	mark = desktop.mark()
+	desktop.typeText("wide")
+	desktop.press("Return")
+	# The wide line takes the timed synth some seconds.
+	desktop.expect("before 12", "after", "$", since=mark, timeout=20)
+	time.sleep(SETTLE)
+	for n in range(1, 13):
+		said = run(desktop, f"echo {n}", str(n), "$")
+		assert said == [str(n), "$"], said
+	assertExitedCleanly(desktop, nvda)

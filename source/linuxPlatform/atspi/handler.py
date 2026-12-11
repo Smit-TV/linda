@@ -53,6 +53,7 @@ EVENT_TYPES = [
 	"object:text-selection-changed",
 	"object:text-changed",
 	"object:active-descendant-changed",
+	"object:selection-changed",
 	"object:announcement",
 	"window:activate",
 	"window:deactivate",
@@ -140,6 +141,9 @@ _javaSubmenus: dict[tuple[str, str], Node] = {}
 #: Java menu items most recently reported selected via object:state-changed:selected, by node key: a
 #: JetBrains IDE's context-menu submenus keep that state instead of armed/focused when highlighted.
 _javaSelectedMenus: set[tuple[str, str]] = set()
+#: Nodes for which AT-SPI reported focused=0 without reporting focused=1 since, by node key: GTK 3's
+#: GtkIconView leaves "focused" set in its cursor icon's state set even after emitting blur (issue #139).
+_blurred: set[tuple[str, str]] = set()
 #: Containers whose focus belongs to the item within them that has it.
 _ITEM_CONTAINERS = frozenset(
 	{"list", "list box", "page tab list", "tree", "tree table", "table", "layered pane"},
@@ -195,6 +199,11 @@ _rescans: list[float] = []
 #: switcher or NVDA holds it; and when a pump is already asked for, to see whether Alt is still held.
 _keyboardWait = False
 _keyboardLookAt: float | None = None
+#: The window left as a window manager's switcher took the keyboard, and that window once it is active
+#: again: marco's switcher never takes the focus, as the Windows task switcher does, so a switch that
+#: ends in the window it started from would otherwise leave nothing to announce.
+_switchedFrom: Node | None = None
+_switchedBackTo: Node | None = None
 #: Whether those looks have been made longer once, in a Wayland session, for an application that is busy.
 _rescansExtended = False
 #: Roles of event sources, read once each, to know a password field before keeping what it sent.
@@ -232,6 +241,16 @@ def knownName(node: Node) -> str | None:
 	"""The name node was last given by an event, for an accessible gone before its event is handled:
 	marco's switcher is destroyed within a tenth of a second of naming a workspace."""
 	return _names.get(node.key)
+
+
+def isBlurred(node: Node) -> bool:
+	"""Whether AT-SPI reported focused=0 for node without focused=1 since."""
+	return node.key in _blurred
+
+
+def noteFocused(node: Node) -> None:
+	"""Clear a recorded blur when NVDA itself moves focus to node synchronously."""
+	_blurred.discard(node.key)
 
 
 #: Application names by bus name.
@@ -483,6 +502,40 @@ def _isX11ActiveWindow(window: Node, states: frozenset[str]) -> bool:
 		return False
 
 
+def _x11ActiveProcesses() -> frozenset[int] | None:
+	"""The processes the window X11's _NET_ACTIVE_WINDOW names may be of: the one it says it is of, and
+	the one the X server has for its client. None where X11 cannot say, as on Wayland, while no window is
+	active, or when a Windows program's window under Wine is, which is found through Wine."""
+	from linuxPlatform import displayServer, x11Windows
+	from linuxPlatform.wine import arbitrator as wineArbitrator
+
+	if displayServer.kind() != "x11":
+		return None
+	windowId = x11Windows.activeWindow()
+	if not windowId:
+		return None
+	said = x11Windows.processID(windowId)
+	if (said and wineArbitrator.isWineLinuxPid(said)) or wineArbitrator._isExeWmClass(
+		x11Windows.windowClass(windowId)
+	):
+		return None
+	found = frozenset(pid for pid in (said, x11Windows.clientProcessID(windowId)) if pid and pid > 0)
+	return found or None
+
+
+def _activeElsewhere(window: Node, x11Active: frozenset[int] | None) -> bool:
+	"""Whether window is a frame that says it is active while the X server has a window of another
+	program active: Chromium and Electron go on saying so of a window hidden to the system tray, as
+	Bitwarden's is, and the focus would be pulled into a program not on the screen.
+
+	:param x11Active: The processes of X11's active window, as _x11ActiveProcesses gives them.
+	"""
+	if x11Active is None or client().role(window) != "frame":
+		return False
+	processID = processIDOf(window)
+	return bool(processID) and processID not in x11Active
+
+
 def _scanForActiveWindow() -> Node | None:
 	"""The top-level that says it is active, asking every application that answers.
 
@@ -491,17 +544,23 @@ def _scanForActiveWindow() -> Node | None:
 	just answered slowly is asked last: marco's switcher is found active after it.
 
 	On X11, if no AT-SPI top-level carries the "active" state (as with GTK 4.14 dialogs such as zenity
-	on Ubuntu 24.04), falls back to a showing top-level belonging to _NET_ACTIVE_WINDOW's PID.
+	on Ubuntu 24.04), falls back to a showing top-level belonging to _NET_ACTIVE_WINDOW's PID. A frame
+	that says it is active while the X server has another program's window active is passed over.
 	"""
 	from linuxPlatform.wine import arbitrator as wineArbitrator
 
 	c = client()
 	apps = applications()
 	apps.sort(key=lambda app: _clientModule.answeredSlowlyWithin(app.busName, BUSY_SECONDS))
+	x11Active = _x11ActiveProcesses()
 	for app in apps:
 		try:
 			for window in c.children(app):
-				if "active" in c.states(window) and not wineArbitrator.shouldSuppressAtspiNode(window):
+				if (
+					"active" in c.states(window)
+					and not wineArbitrator.shouldSuppressAtspiNode(window)
+					and not _activeElsewhere(window, x11Active)
+				):
 					return window
 		except NodeGone:
 			continue
@@ -832,9 +891,17 @@ def _ownsActiveWindow(node: Node) -> bool:
 	if top is None:
 		return False
 	states = client().states(top)
-	if "active" not in states and not _isX11ActiveWindow(top, states):
+	sameWaylandAppShowing = (
+		_waylandRules
+		and node != top
+		and _foreground is not None
+		and _foreground.busName == node.busName
+		and "showing" in states
+	)
+	if "active" not in states and not _isX11ActiveWindow(top, states) and not sameWaylandAppShowing:
 		return False
 	_setForeground(top)
+	_rescans.clear()
 	return True
 
 
@@ -1139,13 +1206,28 @@ def _onEvent(eventType: str, source: Node | None, detail1: int, detail2: int, an
 	if eventType != "object:state-changed:defunct":
 		_clientModule.heardFrom(source.busName)
 	now = time.monotonic()
+	if eventType == "object:selection-changed":
+		# Only the focused list's selection can change NVDA's focus; every list sends this. One moved
+		# through quickly sends it for every row passed, and each would ask for a pump.
+		previous = _selectionChanges.get(source.key, 0.0)
+		if len(_selectionChanges) > MAX_QUEUED:
+			_selectionChanges.clear()
+		_selectionChanges[source.key] = now
+		if now - previous < DESCENDANT_FLOOD_SECONDS or not _isTheFocus(source):
+			return
 	if eventType.startswith("object:state-changed:"):
 		state = eventType[len("object:state-changed:") :]
-		if state == "focused" and detail1:
-			# A field whose role changed while unfocused (e.g. an unhidden password entry) must be
-			# re-checked before withholding text-changed data (issue #67).
-			if _roles.get(source.key) == "password text":
-				_roles.pop(source.key, None)
+		if state == "focused":
+			if detail1:
+				_blurred.discard(source.key)
+				# A field whose role changed while unfocused (e.g. an unhidden password entry) must be
+				# re-checked before withholding text-changed data (issue #67).
+				if _roles.get(source.key) == "password text":
+					_roles.pop(source.key, None)
+			else:
+				if len(_blurred) >= MAX_QUEUED:
+					_blurred.clear()
+				_blurred.add(source.key)
 		elif state in ("checked", "pressed"):
 			# Toggling a "Show password" control in this application may switch a sibling password
 			# field's role without emitting accessible-role.
@@ -1294,6 +1376,7 @@ def terminate() -> None:
 	_keyboardWait = False
 	_keyboardLookAt = None
 	_descendantChanges.clear()
+	_selectionChanges.clear()
 	_quickChanges.clear()
 	_floodingUntil.clear()
 	_heldDescendantChanges.clear()
@@ -1312,6 +1395,7 @@ def terminate() -> None:
 	_focusHandedBack.clear()
 	_javaSubmenus.clear()
 	_javaSelectedMenus.clear()
+	_blurred.clear()
 	_rescansExtended = False
 	_setForeground(None)
 	_settleStartedAt = None
@@ -1372,6 +1456,22 @@ def _isMenuSelection(event) -> bool:
 		return False
 
 
+def _isPresentationSelection(event) -> bool:
+	"""Whether event selects an element of an Impress slide (`document presentation`), which moves
+	focus there when tabbing between shapes on the slide."""
+	eventType, source, detail1, _detail2, _anyData = event
+	if eventType != "object:state-changed:selected" or not detail1:
+		return False
+	c = client()
+	if isinstance(c, _clientModule.Client) and source.ref is None:
+		return False
+	try:
+		parent = c.parent(source)
+		return parent is not None and c.role(parent) == "document presentation"
+	except (AppHung, NodeGone):
+		return False
+
+
 def _isBlur(event) -> bool:
 	return event[0] == "object:state-changed:focused" and not event[2]
 
@@ -1388,11 +1488,39 @@ def _trackWindow(event) -> None:
 	if eventType == "window:activate":
 		if not _isSwitcher(source):
 			wineArbitrator.onAtspiNativeWindowActivated(processIDOf(source))
+			_noteSwitchEnd(source)
 		_setForeground(source)
 		_rescans.clear()
 	elif source == _foreground:
+		_noteSwitchStart(source)
 		_setForeground(source, active=False)
 		wineArbitrator.onAtspiNativeWindowDeactivated(processIDOf(source))
+
+
+def _noteSwitchStart(window: Node) -> None:
+	"""window, the foreground, has said it is inactive: note it if a window manager's switcher took the
+	keyboard from it, Alt held, rather than NVDA itself, for input help."""
+	global _switchedFrom
+	from linuxPlatform import inputHook
+
+	_switchedFrom = window if _keyboardTaken() and not inputHook.holdsKeyboard() else None
+
+
+def _noteSwitchEnd(window: Node) -> None:
+	"""window, not a switcher's, has said it is active: note it if a switch started in it. GTK says so
+	twice."""
+	global _switchedFrom, _switchedBackTo
+	if window != _switchedBackTo:
+		_switchedBackTo = window if window == _switchedFrom else None
+	_switchedFrom = None
+
+
+def _leaveFocusForSwitch() -> None:
+	"""Move NVDA's focus to the desktop, saying nothing, as the Windows task switcher takes it: the focus
+	given back next is then announced with its window, as after a switch to another window."""
+	import api
+
+	api.setFocusObject(api.getDesktopObject())
 
 
 #: Whether a node is a list of Evolution's own e-table widget, by node key.
@@ -1499,12 +1627,36 @@ def _rawFocusCandidate(event) -> Node | None:
 			# anew for each question, so neither state rules out an event left by keys typed earlier;
 			# its application holds the active window, checked before this.
 			return anyData
-		if "focused" not in c.states(source):
+		sourceStates = c.states(source)
+		anyStates = c.states(anyData)
+		sourceRole = c.role(source)
+		isDocumentSource = sourceRole in (
+			"document presentation",
+			"document spreadsheet",
+			"document text",
+		)
+		if (
+			"focused" not in sourceStates
+			and "focused" not in anyStates
+			and not ("selected" in anyStates and isDocumentSource)
+		):
 			return None
-		if c.toolkit(source) == "gtk" and "focused" not in c.states(anyData):
+		if c.toolkit(source) == "gtk" and not isDocumentSource and "focused" not in anyStates:
 			# A GTK 3 tree view's cell keeps the focused state while it is current; one without it was
 			# left by keys that arrived while the application was busy.
 			return None
+		if "manages-descendants" in anyStates:
+			return (
+				activeDescendant(anyData)
+				or (c.selectedChild(anyData) if "Selection" in c.interfaces(anyData) else None)
+				or _focusedItemIn(anyData)
+				or anyData
+			)
+		if (
+			c.role(anyData) in ("text frame", "panel", "editbar")
+			and (focused := _focusedItemIn(anyData)) is not None
+		):
+			return focused
 		return anyData
 	states = c.states(source)
 	if "defunct" in states:
@@ -1514,17 +1666,21 @@ def _rawFocusCandidate(event) -> Node | None:
 		# wrapper's menu items only _JAVA_HIGHLIGHT_STATES (or checked/selected on a submenu item); a later
 		# loss of focus in the same batch has already ruled stale events out.
 		role = c.role(source)
-		if role not in SELECTED_AS_FOCUS_ROLES:
+		parent = c.parent(source) if "selected" in states else None
+		if parent is not None and c.role(parent) == "document presentation":
+			pass
+		elif role not in SELECTED_AS_FOCUS_ROLES:
 			return None
-		toolkit = c.toolkit(source)
-		if toolkit == JAVA_TOOLKIT:
-			if not (
-				states & _JAVA_HIGHLIGHT_STATES
-				or (role == "menu" and ("checked" in states or source.key in _javaSelectedMenus))
-			):
+		else:
+			toolkit = c.toolkit(source)
+			if toolkit == JAVA_TOOLKIT:
+				if not (
+					states & _JAVA_HIGHLIGHT_STATES
+					or (role == "menu" and ("checked" in states or source.key in _javaSelectedMenus))
+				):
+					return None
+			elif "selected" not in states or toolkit.lower() != "gtk":
 				return None
-		elif "selected" not in states or toolkit.lower() != "gtk":
-			return None
 	else:
 		role = c.role(source)
 	if role == "root pane" and c.toolkit(source) == JAVA_TOOLKIT:
@@ -1541,14 +1697,14 @@ def _rawFocusCandidate(event) -> Node | None:
 		# the child's own focus event follows. GTK 2 focuses a menu, or the item that opens it, as the
 		# highlight leaves one of its items for one with a submenu, whose selection was the focus.
 		return None
-	if "manages-descendants" in states or role in _ITEM_CONTAINERS:
+	if "manages-descendants" in states or role in _ITEM_CONTAINERS or role == "document presentation":
 		node = activeDescendant(source) or _focusKeptIn(source)
 		if node is None and role in _SELECTION_CONTAINERS:
 			node = c.selectedChild(source) if "Selection" in c.interfaces(source) else None
 		if node is None and role not in _SELECTION_CONTAINERS:
 			# Qt focuses a list or tab bar while one of its items carries the focused state, as Win32
 			# lists fire focus on child 0; IAccessibleHandler asks accFocus there.
-			node = _focusedItemIn(source)
+			node = _focusedItemIn(source) or _onlySelectedItemIn(source)
 		return node or source
 	return source
 
@@ -1661,6 +1817,7 @@ def _geckoMenuStart(menu: Node) -> Node | None:
 
 def _processFocus(event, mayRetry: bool = True) -> bool:
 	"""Queue gainFocus for a focus event if it still holds; True if it did, or was already the focus."""
+	global _switchedBackTo
 	import eventHandler
 
 	from linuxPlatform.wine import arbitrator as wineArbitrator
@@ -1708,8 +1865,15 @@ def _processFocus(event, mayRetry: bool = True) -> bool:
 		return True
 	# Toolkits announce one focus several times, and a bounce can announce it again; NVDA on Windows
 	# drops a repeat of the last queued focus in the same layer.
+	# The first focus heard in the window a switch came back to, the window's own or its control's.
+	try:
+		switchedBack = _switchedBackTo is not None and _switchedBackTo in (source, _topLevelOf(node))
+	except (AppHung, NodeGone):
+		switchedBack = False
+	if switchedBack:
+		_switchedBackTo = None
 	last = eventHandler.lastQueuedFocusObject
-	if getattr(last, "node", None) == node:
+	if getattr(last, "node", None) == node and not switchedBack:
 		_rememberWindowFocus(event, node)
 		return True
 	try:
@@ -1745,6 +1909,10 @@ def _processFocus(event, mayRetry: bool = True) -> bool:
 		wineArbitrator.onAtspiNativeFocus(processIDOf(source))
 	_noteSelectionFocus(node, obj)
 	_rememberWindowFocus(event, node)
+	if switchedBack and getattr(last, "node", None) == node:
+		import queueHandler
+
+		queueHandler.queueFunction(queueHandler.eventQueue, _leaveFocusForSwitch)
 	eventHandler.queueEvent("gainFocus", obj)
 	return True
 
@@ -1858,6 +2026,24 @@ def _focusedItemIn(container: Node) -> Node | None:
 	c = client()
 	try:
 		found = c.firstMatchWithState(container, "focused")
+	except NodeGone:
+		return None
+	return found if found is not None and found != container else None
+
+
+def _onlySelectedItemIn(container: Node) -> Node | None:
+	"""The one selected item of a container none of whose items has the focused state. A GTK 3 tree view
+	focused before its window shows, as a wx dialog focuses its list in its constructor, leaves its
+	cursor unset, so no row says it is focused; its selected row is the focus a Win32 list reports.
+	More than one selected item says nothing of which has the focus. GTK 3 only: a GTK 4 list selects
+	its first item while its keyboard focus is still before it, and the first Down lands there."""
+	c = client()
+	try:
+		if c.toolkit(container) != "gtk":
+			return None
+		if "Selection" not in c.interfaces(container) or c.selectedCount(container) != 1:
+			return None
+		found = c.selectedChild(container)
 	except NodeGone:
 		return None
 	return found if found is not None and found != container else None
@@ -2178,6 +2364,40 @@ def _asMenuItemFocus(event) -> tuple:
 	return ("object:state-changed:focused", source, 1, detail2, anyData)
 
 
+def _isTheFocus(node: Node) -> bool:
+	import eventHandler
+
+	return getattr(eventHandler.lastQueuedFocusObject, "node", None) == node
+
+
+def _newestSelectionChanges(events: list) -> list:
+	"""events with only the newest selection change of each container: a list moved through quickly
+	sends one for every row passed, and only where it ends can be the focus."""
+	newest = {event[1].key: i for i, event in enumerate(events) if event[0] == "object:selection-changed"}
+	return [
+		event
+		for i, event in enumerate(events)
+		if event[0] != "object:selection-changed" or newest[event[1].key] == i
+	]
+
+
+def _asSelectedItemFocus(event, now: float) -> tuple | None:
+	"""event, or for the focused container's selection changing while it is still the focus itself, so
+	none of its items has said it has the focus, the focus event on the container that its one selected
+	item now stands for, which _rawFocusCandidate resolves to that item. A GTK 3 tree view filled, and
+	given a selected row, after it took the focus says nothing else, where a Win32 list reports its new
+	current item. Any other selection change is dropped: it moves no focus. So is one from an application
+	that is flooding, whose list moves its cursor, and says so, faster than it answers."""
+	if event[0] != "object:selection-changed":
+		return event
+	source = event[1]
+	if not _isTheFocus(source) or _floodingUntil.get(source.busName, 0.0) > now:
+		return None
+	if _onlySelectedItemIn(source) is None:
+		return None
+	return ("object:state-changed:focused", source, 1, 0, None)
+
+
 def _asJavaMenuReturn(event) -> tuple | None:
 	"""event, or for a Java menu item's disarming, which only that toolkit's is kept for, a focus on its
 	menu if the item was NVDA's focus and its submenu closed with the menu still open: Swing highlights
@@ -2327,6 +2547,8 @@ DESCENDANT_FLOOD_SECONDS = 0.05
 DESCENDANT_HOLD_SECONDS = 1.0
 #: When each container last changed its active descendant, and how long after the change before it.
 _descendantChanges: dict[tuple[str, str], tuple[float, float]] = {}
+#: When each container's selection last changed, by the container's key.
+_selectionChanges: dict[tuple[str, str], float] = {}
 #: The newest active descendant change of each container moved through quickly, waiting for the
 #: container to stand still, and since when each such container has been waited for.
 _heldDescendantChanges: dict[tuple[str, str], tuple] = {}
@@ -2545,6 +2767,8 @@ def pumpAll() -> None:
 	released = _releasedDescendantChanges(now)
 	events = [converted for event in events if (converted := _asWindowEvent(event)) is not None]
 	events = [_asMenuItemFocus(event) for event in events]
+	events = _newestSelectionChanges(events)
+	events = [converted for event in events if (converted := _asSelectedItemFocus(event, now)) is not None]
 	events = [converted for event in events if (converted := _asJavaMenuReturn(event)) is not None]
 	for eventType, source, detail1, _d2, _anyData in events:
 		if (
@@ -2653,7 +2877,7 @@ def pumpAll() -> None:
 		node = event[1]
 		if event[0] == "object:state-changed:selected" and event[2] and node.busName not in selecting:
 			selecting.add(node.busName)
-			if _isMenuSelection(event):
+			if _isMenuSelection(event) or _isPresentationSelection(event):
 				menuSelections.add(index)
 				continue
 		if node.key not in alwaysAllowed:
@@ -2741,6 +2965,18 @@ def pumpAll() -> None:
 		if not nvdaEvents:
 			continue
 		node = event[1]
+		if eventType in (
+			"object:text-caret-moved",
+			"object:text-changed:insert",
+			"object:text-changed:insert:system",
+		):
+			curFocus = eventHandler.lastQueuedFocusObject
+			if getattr(curFocus, "_isSpreadsheetCell", False) and getattr(curFocus, "node", None) != node:
+				try:
+					if {"focused", "editable"} <= client().states(node):
+						_processFocus(("object:state-changed:focused", node, 1, 0, None))
+				except (AppHung, NodeGone):
+					pass
 		if not _shouldAccept(nvdaEvents[0], node):
 			continue
 		try:

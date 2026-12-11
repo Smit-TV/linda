@@ -212,8 +212,8 @@ def _giveKeyboard(title: str) -> None:
 			time.sleep(0.2)
 
 
-def _startApp(desktop: DesktopSession, fixture: str, title: str) -> subprocess.Popen:
-	app = desktop.startApp(desktop.fixture(fixture), title=title)
+def _startApp(desktop: DesktopSession, fixture: str, title: str, *args: str) -> subprocess.Popen:
+	app = desktop.startApp(desktop.fixture(fixture, *args), title=title)
 	_giveKeyboard(title)
 	return app
 
@@ -406,6 +406,40 @@ def test_wxDialogAndStatusBar(desktop: DesktopSession, tmp_path: Path):
 	nvda.exitCleanly()
 
 
+def test_wxDialogListFocusedBeforeItShowsSaysItsSelectedItem(desktop: DesktopSession, tmp_path: Path):
+	"""A wx dialog that focuses its list before it shows leaves GTK 3's tree view cursor unset, so no
+	row has the focused state; the selected row is the one Windows reports focused, and the one said."""
+	app = _startApp(desktop, "wxfixture", "wx fixture")
+	nvda = Reader(desktop, tmp_path)
+	desktop.expect("wx fixture", since=0, timeout=STARTUP_TIMEOUT)
+	nvda.settle(0)
+	mark = desktop.mark()
+	app.stdin.write("listDialog\n")
+	app.stdin.flush()
+	_giveKeyboard("Pick an item")
+	desktop.expect("Pick an item dialog", "list", "Item 3 3 of 5", since=mark)
+	nvda.settle(mark)
+	nvda.step(_press(desktop, "Down"), "Item 4 4 of 5")
+	nvda.exitCleanly()
+
+
+def test_wxFocusedListFilledLaterSaysItsSelectedItem(desktop: DesktopSession, tmp_path: Path):
+	"""A focused GTK 3 list that is filled and given a selected row later says only that its selection
+	changed; that row is now its focus, as Windows reports a list's new current item."""
+	app = _startApp(desktop, "wxfixture", "wx fixture")
+	nvda = Reader(desktop, tmp_path)
+	desktop.expect("wx fixture", since=0, timeout=STARTUP_TIMEOUT)
+	nvda.settle(0)
+	mark = desktop.mark()
+	app.stdin.write("lateListDialog\n")
+	app.stdin.flush()
+	_giveKeyboard("Items read later")
+	desktop.expect("Items read later dialog", "list", "Item 2 2 of 5", since=mark)
+	nvda.settle(mark)
+	nvda.step(_press(desktop, "Down"), "Item 3 3 of 5")
+	nvda.exitCleanly()
+
+
 def test_gtk4StatusBarAndListItems(desktop: DesktopSession, tmp_path: Path):
 	app = _startApp(desktop, "gtk4", "GTK4 fixture")
 	nvda = Reader(desktop, tmp_path)
@@ -432,6 +466,26 @@ def test_gtkIconViewItemsAreNamedByTheirCaptions(desktop: DesktopSession, tmp_pa
 	nvda.step(_press(desktop, "Tab"), "list", "Apples 1 of 7")
 	nvda.step(_press(desktop, "Tab"), "list", "Ant 1 of 4")
 	nvda.step(_press(desktop, "Right"), "Bee 2 of 4")
+	nvda.exitCleanly()
+
+
+def test_gtkTreeItemsAreCountedAmongTheirSiblings(desktop: DesktopSession, tmp_path: Path):
+	"""GTK 3's tree view numbers its rows through every open branch; an item is counted among its
+	siblings, with its level, as on Windows (issue 188); NVDA says the level first where it changes."""
+	_startApp(desktop, "gtkFixture", "Tree window", "tree")
+	nvda = Reader(desktop, tmp_path)
+	desktop.expect("Tree window", "tree view", since=0, timeout=STARTUP_TIMEOUT)
+	nvda.settle(0)
+	nvda.step(_press(desktop, "Down"), "level 1 Vegetables 2 of 4")
+	nvda.step(_press(desktop, "End"), "Nuts collapsed 4 of 4 level 1")
+	nvda.step(_press(desktop, "shift+Right"), "expanded")
+	down = _press(desktop, "Down")
+	nvda.step(down, "level 2 Almonds 1 of 3")
+	nvda.step(down, "Cashews 2 of 3 level 2")
+	nvda.step(down, "Pecans 3 of 3 level 2")
+	nvda.step(_press(desktop, "Home"), "level 1 Fruit 1 of 4")
+	nvda.step(_press(desktop, "End"), "level 2 Pecans 3 of 3")
+	nvda.step(lambda: nvda.gesture("NVDA+tab"), "Pecans tree view item focused selected 3 of 3 level 2")
 	nvda.exitCleanly()
 
 
