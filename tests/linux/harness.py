@@ -642,7 +642,10 @@ def describeExit(returnCode: int | None) -> str:
 
 
 def _environment(env: dict[str, str | None] | None) -> dict[str, str]:
-	merged = {**os.environ, **(env or {})}
+	# Unset, the sink would be the one a Meson build fixed for its installation, PipeWire, which under
+	# meson devenv falls back to PulseAudio with no output in the rig; empty, it is the checkout's,
+	# capture when a capture directory is named and none otherwise.
+	merged = {"LINDA_AUDIO_SINK": "", **os.environ, **(env or {})}
 	return {name: value for name, value in merged.items() if value is not None}
 
 
