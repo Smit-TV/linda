@@ -434,7 +434,7 @@ print("; ".join(missing))
   install_data('linux/linda.desktop', install_dir: get_option('datadir') / 'applications')
   install_data('linux/linda-mime.xml', install_dir: get_option('datadir') / 'mime' / 'packages')
   install_data('linux/io.github.mudb0y.linda.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
-  install_man('linux/linda.1')
+  install_man('linux/linda.1', 'linux/linda-say.1')
 
   configure_file(
     input: 'linux/launcher.in',
