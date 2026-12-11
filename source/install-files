@@ -144,6 +144,7 @@ appModules/winamp.py
 appModules/windowsinternal_composableshell_experiences_textinput_inputapp.py
 appModules/winword.py
 appModules/wlmail.py
+appModules/wnck_applet.py
 appModules/wwahost.py
 appModules/zoom.py
 applicationResources.py
@@ -336,6 +337,7 @@ linuxPlatform/controllerInterrupt.py
 linuxPlatform/controllerSettings.py
 linuxPlatform/desktop.py
 linuxPlatform/desktopRegistration.py
+linuxPlatform/displayDrivers.py
 linuxPlatform/displayServer.py
 linuxPlatform/espeakFiles.py
 linuxPlatform/exitGuard.py
