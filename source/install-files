@@ -391,6 +391,7 @@ linuxPlatform/session.py
 linuxPlatform/sessionClient.py
 linuxPlatform/sessionLock.py
 linuxPlatform/sessionReport.py
+linuxPlatform/shellWindows.py
 linuxPlatform/singleInstance.py
 linuxPlatform/soundThemes/__init__.py
 linuxPlatform/soundThemes/gui.py
