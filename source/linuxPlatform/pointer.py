@@ -464,14 +464,21 @@ def _refreshMouseObjectFromShell() -> None:
 def objectAtScreenPoint(x: int, y: int):
 	"""In a Wayland session, the object at x, y on the screen, as (object, x, y) with the point in the
 	space AT-SPI gives the object's positions in, which is its window's; None when no window AT-SPI has
-	is there. The window under the point is found through Linda's GNOME Shell extension, and the object
-	in it from AT-SPI; one transparent to the mouse gives way to its nearest ancestor that is not.
+	is there. GNOME Shell's own objects, as its top bar, overview, quick settings and notifications, come
+	first, at the point itself; elsewhere the window under the point is found through Linda's GNOME Shell
+	extension, and the object in it from AT-SPI. One transparent to the mouse gives way to its nearest
+	ancestor that is not.
 
 	:raise shellWindows.NotAvailable: the extension does not answer.
 	"""
 	from linuxPlatform import shellWindows
 	from linuxPlatform.atspi import handler
 
+	shellFound = shellWindows.shellNodeAt(x, y)
+	if shellFound is not None:
+		# What the shell draws covers the windows there, as the overview covers them all.
+		shellObj = _shellObject(*shellFound)
+		return None if shellObj is None else (shellObj, x, y)
 	found = shellWindows.windowPoint(x, y)
 	if found is None:
 		return None
@@ -485,6 +492,20 @@ def objectAtScreenPoint(x: int, y: int):
 	if not obj:
 		return None
 	return obj, windowX, windowY
+
+
+def _shellObject(node, stage, screenPanel):
+	"""The object GNOME Shell's node gives way to under the mouse, whose positions are the screen's; None
+	when everything up to the panel as large as the screen is transparent to it, where the shell names
+	nothing."""
+	from linuxPlatform.atspi import handler
+
+	obj = handler.getObject(node)
+	while obj and obj.beTransparentToMouse:
+		obj = obj.parent
+	if not obj or getattr(obj, "node", None) in (stage, screenPanel, None):
+		return None
+	return obj
 
 
 def _location(obj):

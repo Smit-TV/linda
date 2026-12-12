@@ -226,3 +226,118 @@ def test_aMoveFindsTheObjectInTheWindowUnderThePointerAndTellsItThePointInItsWin
 	# The label is transparent to the mouse: the window it is in has it.
 	assert value["mouseObjects"] == ["window"]
 	assert value["events"] == [["mouseMove", "window", {"x": 110, "y": 72}]]
+
+
+#: GNOME Shell 51's accessibles as its stage gave them: the window group holding a program's window, the
+#: overview's panel as large as the screen, shown or not, listed before the top bar above it, whose
+#: Activities button holds unnamed boxes, and the overview's unnamed background over the windows.
+SHELL_TREE = """
+from linuxPlatform.atspi import handler
+
+
+class Node:
+	def __init__(self, name, rect, children=(), shown=True, busName=":1.9"):
+		self.name = name
+		self.rect = rect
+		self.children = list(children)
+		self.shown = shown
+		self.busName = busName
+
+	def __repr__(self):
+		return self.name
+
+
+box = Node("icon box", (15, 0, 25, 29))
+button = Node("Activities", (0, 0, 67, 29), [box])
+bar = Node("top bar", (0, 0, 1920, 29), [button])
+surface = Node("Wayland surface container", (0, 29, 1920, 1171))
+windowGroup = Node("Window group", (0, 0, 1920, 1200), [Node("Wayland window", (0, 29, 1920, 1171), [surface])])
+background = Node("overview background", (0, 0, 1920, 1200))
+overview = Node("Overview", (0, 0, 1920, 1200), [background])
+screen = Node("", (0, 0, 1920, 1200), [windowGroup, overview, bar])
+# The stage's own extents are not where it is.
+stage = Node("Main stage", (0, 55, 89, 56), [screen])
+shellApp = Node("gnome-shell", (0, 0, 0, 0), [stage])
+otherApp = Node("gedit", (0, 0, 0, 0), busName=":1.20")
+
+
+class Client:
+	def isHung(self, busName):
+		return False
+
+	def toolkit(self, node):
+		return "clutter" if node.busName == ":1.9" else "gtk"
+
+	def children(self, node):
+		return node.children
+
+	def name(self, node):
+		return node.name
+
+	def extents(self, node):
+		return node.rect
+
+	def states(self, node):
+		return frozenset({"visible", "showing"} if node.shown else {"visible"})
+
+
+class Obj:
+	def __init__(self, node, transparent, parent=None):
+		self.node = node
+		self.name = node.name
+		self.beTransparentToMouse = transparent
+		self.parent = parent
+
+
+OBJECTS = {}
+OBJECTS[stage] = Obj(stage, False)
+OBJECTS[screen] = Obj(screen, True, OBJECTS[stage])
+OBJECTS[bar] = Obj(bar, True, OBJECTS[screen])
+OBJECTS[button] = Obj(button, False, OBJECTS[bar])
+OBJECTS[box] = Obj(box, True, OBJECTS[button])
+OBJECTS[overview] = Obj(overview, True, OBJECTS[screen])
+OBJECTS[background] = Obj(background, True, OBJECTS[overview])
+shellWindows._client = Client
+handler.applications = lambda: [otherApp, shellApp]
+handler.getObject = lambda node: OBJECTS.get(node)
+"""
+
+
+@pytest.mark.rigSession("x11")
+def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_path: Path):
+	value = run(
+		tmp_path,
+		SHELL_TREE
+		+ textwrap.dedent(
+			"""
+		from linuxPlatform import pointer
+
+		windowsAsked = []
+		shellWindows.windowPoint = lambda x, y: windowsAsked.append([x, y]) or ("topLevel", x - 100, y - 50)
+		handler._hitTest = lambda windows, active, x, y: "inWindow"
+		OBJECTS["inWindow"] = Obj(Node("text field", (0, 0, 1, 1), busName=":1.20"), False)
+		result = {}
+		# The overview open: the top bar above it, then its background over the windows.
+		found = shellWindows.shellNodeAt(30, 14)
+		result["shellNode"] = [repr(found[0]), repr(found[1]), repr(found[2])]
+		topBar = pointer.objectAtScreenPoint(30, 14)
+		result["topBar"] = [topBar[0].name, topBar[1], topBar[2]]
+		result["overview"] = pointer.objectAtScreenPoint(960, 600)
+		# The overview closed: its panel is not shown, and a program's window is under the point.
+		overview.shown = False
+		result["overWindow"] = shellWindows.shellNodeAt(960, 600)
+		window = pointer.objectAtScreenPoint(960, 600)
+		result["window"] = [window[0].name, window[1], window[2]]
+		result["windowsAsked"] = windowsAsked
+		"""
+		),
+	)
+	assert value["shellNode"] == ["icon box", "Main stage", ""]
+	# The unnamed box gives way to the button around it, at the point on the screen itself.
+	assert value["topBar"] == ["Activities", 30, 14]
+	# The overview covers the windows: nothing named there, and no window is asked for.
+	assert value["overview"] is None
+	# Over a program's window the stage reaches only the panel as large as the screen.
+	assert value["overWindow"] is None
+	assert value["window"] == ["text field", 860, 550]
+	assert value["windowsAsked"] == [[960, 600]]
