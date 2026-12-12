@@ -36,6 +36,9 @@ On the bus name `org.gnome.Shell`, object `/org/gnome/Shell/Extensions/Linda`, i
   unwatches or leaves the bus.
 * `GetPointerColor() -> (i x, i y, y red, y green, y blue)`: where the pointer is, and the colour of the
   pixel under it. Only that pixel, so that no program can read the screen through the extension.
-* `Version` (`u`): the interface's version, now 2.
+* `Ready()`: a signal sent to all as the extension is enabled, from version 3. GNOME Shell disables
+  its extensions while the screen is locked and enables them anew as it is unlocked, and the extension
+  then knows of no watcher: Linda asks for the moves again as it hears it, and every few seconds anyway.
+* `Version` (`u`): the interface's version, now 3.
 
 Linda's side is `source/linuxPlatform/shellWindows.py`.

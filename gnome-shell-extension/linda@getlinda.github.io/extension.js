@@ -22,7 +22,8 @@
 // moves, at most every MOVE_INTERVAL_MS, the last place always, until it calls UnwatchPointer or leaves
 // the bus. GetPointerColor answers where the pointer is and the red, green and blue of the pixel under
 // it, which audio coordinates sound as brightness: of that pixel alone, so that no program can read the
-// screen through it.
+// screen through it. Ready, from version 3, is sent to all as the extension is enabled, which GNOME
+// Shell does anew each time the screen is unlocked, so that a watcher asks for the moves again.
 //
 // Nothing here moves the pointer, reads what is typed, or keeps anything: it only answers questions.
 
@@ -35,7 +36,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const OBJECT_PATH = '/org/gnome/Shell/Extensions/Linda';
 // The version of the interface, which Linda asks to know what it may call.
-const INTERFACE_VERSION = 2;
+const INTERFACE_VERSION = 3;
 // Milliseconds at least between two PointerMoved, as Linda hands moves on.
 const MOVE_INTERVAL_MS = 50;
 
@@ -62,6 +63,7 @@ const INTERFACE = `
       <arg type="y" direction="out" name="green"/>
       <arg type="y" direction="out" name="blue"/>
     </method>
+    <signal name="Ready"/>
     <property name="Version" type="u" access="read"/>
   </interface>
 </node>`;
@@ -246,6 +248,14 @@ export default class LindaExtension extends Extension {
         this._implementation = new LindaService(Gio.DBus.session);
         this._service = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this._implementation);
         this._service.export(Gio.DBus.session, OBJECT_PATH);
+        // GNOME Shell disables extensions while the screen is locked and enables them anew as it is
+        // unlocked, knowing of no watcher then: Linda asks again as it hears this.
+        try {
+            Gio.DBus.session.emit_signal(
+                null, OBJECT_PATH, 'org.gnome.Shell.Extensions.Linda', 'Ready', null);
+        } catch (e) {
+            logError(e, 'Linda: saying the extension is ready');
+        }
     }
 
     disable() {
