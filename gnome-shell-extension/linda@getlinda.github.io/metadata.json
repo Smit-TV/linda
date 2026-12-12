@@ -1,0 +1,8 @@
+{
+  "uuid": "linda@getlinda.github.io",
+  "name": "Linda screen reader support",
+  "description": "Tells the Linda screen reader where windows are on the screen and where the mouse pointer is, which no other program may learn in a Wayland session, so that Linda can move the mouse to an object and find the object under the mouse.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/getlinda/linda",
+  "version": 1
+}
