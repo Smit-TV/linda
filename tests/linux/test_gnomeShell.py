@@ -955,3 +955,42 @@ result = {
 		"doActions": [["/msg2/reply", 0]],
 		"bindingsOk": [True, True, True],
 	}, value
+
+
+def test_underTheMouseTheShellsUnnamedBoxesGiveWayToTheNamedControlAroundThem(tmp_path: Path):
+	"""The top bar's buttons hold unnamed boxes and icons, and its labels an unnamed text: the mouse on
+	one is on the named object or control around it. A control and an item named by its labels stay what
+	the mouse is on even unnamed."""
+	value = _run(
+		tmp_path,
+		r"""
+button = makeObj(FakeObj, controlTypes.Role.TOGGLEBUTTON, "Activities")
+box = makeObj(FakePanel, controlTypes.Role.PANEL, "", parent=button)
+clockLabel = makeObj(FakeObj, controlTypes.Role.STATICTEXT, "Dec 13 12:52 AM")
+clockText = makeObj(FakeObj, controlTypes.Role.STATICTEXT, "", parent=clockLabel)
+dateMenu = makeObj(FakeObj, controlTypes.Role.MENU, "")
+
+
+class FakeNamedByContent(gnome_shell.NamedByContent, FakeObj):
+	pass
+
+
+item = makeObj(FakeNamedByContent, controlTypes.Role.LISTITEM, "")
+result = {
+	"box": box.beTransparentToMouse,
+	"button": button.beTransparentToMouse,
+	"clockText": clockText.beTransparentToMouse,
+	"clockLabel": clockLabel.beTransparentToMouse,
+	"dateMenu": dateMenu.beTransparentToMouse,
+	"item": item.beTransparentToMouse,
+}
+""",
+	)
+	assert value == {
+		"box": True,
+		"button": False,
+		"clockText": True,
+		"clockLabel": False,
+		"dateMenu": False,
+		"item": False,
+	}
