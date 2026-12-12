@@ -51,3 +51,173 @@ result = {"refused": refused, "message": message}
 		"refused": True,
 		"message": "this is a Wayland session",
 	}
+
+
+@pytest.mark.rigSession("wayland")
+def test_compositorLayoutsAndWindowsAreReadInLogicalCoordinates(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+from linuxPlatform import waylandWindows as w
+tree = {"type": "root", "nodes": [{"type": "output", "nodes": [{"type": "workspace", "nodes": [
+	{"type": "con", "pid": 7, "name": "Editor", "focused": False, "visible": True,
+		"rect": {"x": 1920, "y": 0, "width": 960, "height": 1080},
+		"window_rect": {"x": 2, "y": 30, "width": 956, "height": 1048}},
+	{"type": "con", "nodes": [{"type": "con", "pid": 7, "name": "Other", "focused": True,
+		"rect": {"x": 2880, "y": 0, "width": 960, "height": 1080},
+		"window_rect": {"x": 0, "y": 0, "width": 960, "height": 1080}}]},
+], "floating_nodes": [{"type": "floating_con", "pid": 9, "name": "Float", "focused": False,
+	"rect": {"x": 100, "y": 200, "width": 300, "height": 200},
+	"window_rect": {"x": 1, "y": 1, "width": 298, "height": 198}}]}]}]}
+windows = w.swayWindows(tree)
+outputs = [
+	{"active": True, "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080}},
+	{"active": True, "rect": {"x": 1920, "y": 0, "width": 1920, "height": 1080}},
+	{"active": False, "rect": {"x": 9999, "y": 0, "width": 10, "height": 10}},
+]
+monitors = [
+	{"x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 2.0, "transform": 0},
+	{"x": 1920, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": 1},
+]
+clients = [
+	{"pid": 5, "title": "Term", "at": [10, 20], "size": [800, 600], "mapped": True, "focusHistoryID": 0},
+	{"pid": 5, "title": "Gone", "at": [0, 0], "size": [1, 1], "mapped": False},
+]
+result = {
+	"sway": [[x.pid, x.title, x.x, x.y, x.width, x.height, x.focused] for x in windows],
+	"swayLayout": w.swayLayout(outputs),
+	"hyprLayout": w.hyprlandLayout(monitors),
+	"hypr": [[x.pid, x.title, x.x, x.y, x.focused] for x in w.hyprlandWindows(clients)],
+	"byTitle": w.find(windows, 7, "Editor").title,
+	"byFocus": w.find(windows, 7, "Untitled").title,
+	"none": w.find(windows, 8, None),
+}
+""",
+	)
+	done.assertClean()
+	assert done.value == {
+		"sway": [
+			[7, "Editor", 1922, 30, 956, 1048, False],
+			[7, "Other", 2880, 0, 960, 1080, True],
+			[9, "Float", 101, 201, 298, 198, False],
+		],
+		"swayLayout": [0, 0, 3840, 1080],
+		"hyprLayout": [0, 0, 3000, 1920],
+		"hypr": [[5, "Term", 10, 20, True]],
+		"byTitle": "Editor",
+		"byFocus": "Other",
+		"none": None,
+	}
+
+
+@pytest.mark.rigSession("wayland")
+def test_aWindowPointGoesOutAsAbsoluteAxesThatAlwaysMove(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+from linuxPlatform import NoLinuxImplementation, inputHook, waylandMouse, waylandWindows
+events = []
+inputHook.canInjectMouse = lambda: True
+inputHook.injectMouse = lambda kind, code, value: events.append((kind, code, value)) or True
+waylandWindows.isAvailable = lambda: True
+waylandWindows.layout = lambda: (0, 0, 2048, 1024)
+waylandWindows.windows = lambda: [
+	waylandWindows.Window(4, "Frame", 1024, 512, 400, 300, False, True),
+]
+waylandMouse.moveToWindowPoint(4, "Frame", 0, 0)
+first = list(events)
+events.clear()
+# The kernel drops a value an axis already has, so the same place again first steps off it.
+waylandMouse.moveToWindowPoint(4, "Frame", 0, 0)
+again = list(events)
+corners = [
+	waylandMouse.absolutePosition(0, 0, (0, 0, 2048, 1024)),
+	waylandMouse.absolutePosition(2047, 1023, (0, 0, 2048, 1024)),
+	waylandMouse.absolutePosition(-50, 5000, (0, 0, 2048, 1024)),
+	waylandMouse.absolutePosition(100, 100, (-100, -100, 400, 400)),
+]
+try:
+	waylandMouse.moveToWindowPoint(99, None, 0, 0)
+except NoLinuxImplementation:
+	missing = "refused"
+waylandWindows.isAvailable = lambda: False
+canMove = waylandMouse.canMoveTo()
+result = {"first": first, "again": again, "corners": corners, "missing": missing, "canMove": canMove}
+""",
+	)
+	done.assertClean(ignoring={"noLinuxImplementation"})
+	assert done.value == {
+		"first": [[3, 0, 32784], [3, 1, 32800]],
+		"again": [[3, 0, 32783], [3, 0, 32784], [3, 1, 32799], [3, 1, 32800]],
+		"corners": [[16, 32], [65520, 65504], [0, 65535], [32849, 32849]],
+		"missing": "refused",
+		"canMove": False,
+	}
+
+
+@pytest.mark.rigSession("sway")
+def test_swayTellsItsLayoutAndWindowsOverItsSocket(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+from linuxPlatform import waylandWindows
+result = {
+	"compositor": waylandWindows.compositor(),
+	"layout": waylandWindows.layout(),
+	"windows": isinstance(waylandWindows.windows(), list),
+}
+""",
+	)
+	done.assertClean()
+	assert done.value["compositor"] == "sway"
+	_left, _top, width, height = done.value["layout"]
+	assert width > 0 and height > 0
+	assert done.value["windows"] is True
+
+
+@pytest.mark.rigSession("wayland")
+def test_hyprlandIsAskedOverItsRequestSocket(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+import json, os, socket, tempfile, threading
+from linuxPlatform import waylandWindows
+# A socket's path has to be short, as the test's own directory may not be.
+runtime = tempfile.mkdtemp()
+os.makedirs(os.path.join(runtime, "hypr", "sig"))
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(os.path.join(runtime, "hypr", "sig", ".socket.sock"))
+server.listen(4)
+asked = []
+
+def serve():
+	for _ in range(2):
+		connection, _address = server.accept()
+		with connection:
+			command = connection.recv(64).decode()
+			asked.append(command)
+			answer = (
+				[{"x": 0, "y": 0, "width": 1280, "height": 720, "scale": 1.0, "transform": 0}]
+				if command == "j/monitors"
+				else [{"pid": 3, "title": "T", "at": [5, 6], "size": [7, 8], "focusHistoryID": 0}]
+			)
+			connection.sendall(json.dumps(answer).encode())
+
+thread = threading.Thread(target=serve)
+thread.start()
+os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "sig"
+os.environ["XDG_RUNTIME_DIR"] = runtime
+waylandWindows.compositor = lambda: "hyprland"
+layout = waylandWindows.layout()
+windows = [[w.pid, w.x, w.y] for w in waylandWindows.windows()]
+thread.join(5)
+result = {"layout": layout, "windows": windows, "asked": asked}
+""",
+	)
+	done.assertClean()
+	assert done.value == {
+		"layout": [0, 0, 1280, 720],
+		"windows": [[3, 5, 6]],
+		"asked": ["j/monitors", "j/clients"],
+	}
+

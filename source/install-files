@@ -410,6 +410,7 @@ linuxPlatform/vbufUpdates.py
 linuxPlatform/virtualReview.py
 linuxPlatform/visualHighlight.py
 linuxPlatform/waylandMouse.py
+linuxPlatform/waylandWindows.py
 linuxPlatform/wine/__init__.py
 linuxPlatform/wine/arbitrator.py
 linuxPlatform/wine/controller.py

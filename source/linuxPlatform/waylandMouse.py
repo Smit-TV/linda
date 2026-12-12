@@ -3,7 +3,12 @@
 # This file is covered by the GNU General Public License.
 # See the file COPYING for more details.
 
-"""Relative Wayland pointer input through linda-keyd's session-authorized uinput device."""
+"""Wayland pointer input through linda-keyd's session-authorized uinput device.
+
+Buttons, wheels and relative motion go out as they come. An absolute position goes out on the device's
+ABS_X and ABS_Y, which the compositor maps onto the box around all its outputs; it is worked out from
+the layout the compositor tells of (see waylandWindows), so only where one does.
+"""
 
 import threading
 
@@ -11,6 +16,13 @@ from linuxPlatform import NoLinuxImplementation
 
 _buttonLock = threading.Lock()
 _buttonsDown: set[int] = set()
+EV_ABS, ABS_X, ABS_Y = 3, 0, 1
+#: The largest value of the absolute axes, keydClient.POINTER_ABS_MAX.
+POINTER_ABS_MAX = 65535
+_absLock = threading.Lock()
+#: The value last sent on each absolute axis. The kernel drops an absolute event that repeats its
+#: axis's value, which would leave the pointer where the person has moved it since.
+_lastAbs: dict[int, int] = {}
 
 
 def canInject() -> bool:
@@ -27,8 +39,8 @@ def _unavailable() -> NoLinuxImplementation:
 def mouseEvent(flags: int, x: int, y: int, data: int = 0) -> None:
 	"""Send relative pointer motion, buttons and wheel events through linda-keyd.
 
-	Absolute movement is refused: Wayland AT-SPI coordinates and uinput absolute ranges do not
-	provide a reliable mapping across compositors, output layouts and fractional scaling.
+	MOUSEEVENTF_ABSOLUTE is refused: its range is the primary screen's on Windows, which has no
+	counterpart in a Wayland layout; moveTo places the pointer in layout coordinates instead.
 	"""
 	from linuxPlatform import inputHook
 	from linuxPlatform.pointer import (
@@ -85,9 +97,64 @@ def mouseEvent(flags: int, x: int, y: int, data: int = 0) -> None:
 					_buttonsDown.discard(code)
 
 
+def canMoveTo() -> bool:
+	"""Whether the pointer can be placed at a position: linda-keyd serves the session, and the
+	compositor tells where its outputs and windows are."""
+	from linuxPlatform import waylandWindows
+
+	return canInject() and waylandWindows.isAvailable()
+
+
+def absolutePosition(x: int, y: int, layout: tuple[int, int, int, int]) -> tuple[int, int]:
+	"""The values of ABS_X and ABS_Y that put the pointer at (x, y) in the compositor's layout, which
+	maps the axes' range of POINTER_ABS_MAX + 1 steps onto layout, its left, top, width and height,
+	as libinput's absolute pointer motion does."""
+	left, top, width, height = layout
+	steps = POINTER_ABS_MAX + 1
+	absX = ((x - left) * steps + steps // 2) // max(1, width)
+	absY = ((y - top) * steps + steps // 2) // max(1, height)
+	return max(0, min(POINTER_ABS_MAX, absX)), max(0, min(POINTER_ABS_MAX, absY))
+
+
+def _sendAbsolute(absX: int, absY: int) -> None:
+	from linuxPlatform import inputHook
+
+	with _absLock:
+		for code, value in ((ABS_X, absX), (ABS_Y, absY)):
+			events = [value]
+			if _lastAbs.get(code) == value:
+				events.insert(0, value - 1 if value else value + 1)
+			for sent in events:
+				if not inputHook.injectMouse(EV_ABS, code, sent):
+					_lastAbs.clear()
+					raise _unavailable()
+				_lastAbs[code] = sent
+
+
 def moveTo(x: int, y: int) -> None:
-	"""Refuse absolute movement when no compositor-independent screen mapping is available."""
-	raise _unavailable()
+	"""Place the pointer at (x, y) in the compositor's layout coordinates."""
+	from linuxPlatform import waylandWindows
+
+	if not canMoveTo():
+		raise _unavailable()
+	layout = waylandWindows.layout()
+	if layout is None:
+		raise _unavailable()
+	_sendAbsolute(*absolutePosition(x, y, layout))
+
+
+def moveToWindowPoint(pid: int, title: str | None, x: int, y: int) -> None:
+	"""Place the pointer at (x, y) measured from the corner of process pid's window named title, as
+	AT-SPI measures every position in a Wayland session."""
+	from linuxPlatform import waylandWindows
+
+	if not canMoveTo():
+		raise _unavailable()
+	window = waylandWindows.find(waylandWindows.windows(), pid, title)
+	layout = waylandWindows.layout()
+	if window is None or layout is None:
+		raise NoLinuxImplementation("the mouse pointer", "the compositor does not tell where the window is")
+	_sendAbsolute(*absolutePosition(window.x + x, window.y + y, layout))
 
 
 def keyState(vkCode: int) -> int:
@@ -101,6 +168,8 @@ def keyState(vkCode: int) -> int:
 
 
 def close() -> None:
-	"""Forget locally tracked buttons when Linda shuts down."""
+	"""Forget locally tracked buttons and positions when Linda shuts down."""
 	with _buttonLock:
 		_buttonsDown.clear()
+	with _absLock:
+		_lastAbs.clear()

@@ -90,6 +90,42 @@ def canMoveToAbsolute() -> bool:
 	return isAvailable()
 
 
+def canMoveToObjects() -> bool:
+	"""Whether moveToObjectPoint can place the pointer on an object: on X, and in a Wayland session
+	where linda-keyd serves it and the compositor tells where its windows are."""
+	if isAvailable():
+		return True
+	if not displayServer.isWayland():
+		return False
+	from linuxPlatform import waylandMouse
+
+	return waylandMouse.canMoveTo()
+
+
+def moveToObjectPoint(obj, x: int, y: int) -> None:
+	"""Place the pointer at (x, y) in the space obj's positions are in: the screen's on X, and in a
+	Wayland session the top-level window's obj is in, whose place the compositor is asked."""
+	if not displayServer.isWayland():
+		moveTo(x, y)
+		return
+	from linuxPlatform import waylandMouse
+	from linuxPlatform.atspi import client as atspiClient
+	from linuxPlatform.atspi.client import NodeGone
+
+	node = getattr(obj, "node", None)
+	pid = getattr(obj, "processID", None)
+	if node is None or not pid:
+		raise NoLinuxImplementation("the mouse pointer", "the object is in no window Linda can place")
+	title = None
+	try:
+		window = atspiClient.client.topLevel(node)
+		if window is not None:
+			title = atspiClient.client.name(window)
+	except NodeGone:
+		pass
+	waylandMouse.moveToWindowPoint(pid, title, x, y)
+
+
 def _connection():
 	"""The connection events are sent on, opened at first use; call with _lock held."""
 	global _display
