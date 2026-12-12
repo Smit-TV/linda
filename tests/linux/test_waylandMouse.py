@@ -269,3 +269,78 @@ def test_moveMouseToFocusPlacesThePointerAtTheFocusCentre(tmp_path):
 		# A Wayland layout has no objects at its points, so the focus itself becomes the mouse's object.
 		"mouseObjects": [True] if wayland else [[120, 60]],
 	}
+
+
+@pytest.mark.rigSession("wayland")
+def test_aWindowsOriginIsWhereItsToolkitMeasuresFrom(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+from linuxPlatform import waylandWindows as w
+answer = '[{"pid": 4, "title": "Edit", "focused": true, "visible": true,'
+answer += ' "frame": [100, 50, 800, 600], "buffer": [76, 26, 848, 648]}]'
+window, = w.gnomeWindows(answer)
+result = {
+	"parsed": [window.pid, window.title, window.x, window.y, window.width, window.height, list(window.buffer)],
+	# GTK 3 measures from its whole surface, shadows and all.
+	"gtk3": window.origin((0, 0, 848, 648)),
+	# GTK 4 from its frame.
+	"gtk4": window.origin((0, 0, 800, 600)),
+	# Qt from inside the title bar and borders it draws itself.
+	"qt": window.origin((0, 0, 790, 560)),
+	"unknown": window.origin(None),
+	"sway": w.Window(1, "", 10, 20, 300, 200, True, True).origin((0, 0, 300, 200)),
+}
+""",
+	)
+	done.assertClean()
+	assert done.value == {
+		"parsed": [4, "Edit", 100, 50, 800, 600, [76, 26, 848, 648]],
+		"gtk3": [76, 26],
+		"gtk4": [100, 50],
+		"qt": [105, 85],
+		"unknown": [100, 50],
+		"sway": [10, 20],
+	}
+
+
+@pytest.mark.rigSession("wayland")
+def test_theGnomeExtensionIsTurnedOnOrInstalledForTheUser(tmp_path):
+	done = harness.runChild(
+		tmp_path,
+		f"""
+import json, os
+from linuxPlatform import gnomeExtension as g
+os.environ["XDG_DATA_HOME"] = {str(tmp_path / "data")!r}
+calls = []
+g.answers = lambda: bool(calls and calls[-1] == "EnableExtension")
+g._call = lambda method, *arguments: calls.append(method)
+g.info = lambda: {{"state": 2.0}}
+g.ENABLE_WAIT = 0.5
+turnedOn = g.ensure().value
+g.answers = lambda: False
+g.info = lambda: {{}}
+installed = g.ensure().value
+copy = g.userDirectory()
+metadata = json.loads((copy / "metadata.json").read_text())
+g.source = lambda: None
+missing = g.ensure().value
+result = {{
+	"turnedOn": turnedOn,
+	"calls": calls,
+	"installed": installed,
+	"uuid": metadata["uuid"],
+	"script": (copy / "extension.js").is_file(),
+	"missing": missing,
+}}
+""",
+	)
+	done.assertClean()
+	assert done.value == {
+		"turnedOn": "ready",
+		"calls": ["EnableExtension"],
+		"installed": "installed",
+		"uuid": "linda@mudb0y.github.io",
+		"script": True,
+		"missing": "missing",
+	}

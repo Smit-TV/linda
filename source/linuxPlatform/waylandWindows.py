@@ -8,9 +8,11 @@
 No Wayland client knows where its windows are, and every position AT-SPI gives there is measured from
 its window's corner (see atspi.client.windowCoordinates). Placing the pointer on an object therefore
 needs the window's place in the compositor's layout, which sway (through its i3-compatible IPC) and
-Hyprland (through its request socket) tell any client of the session. Every position here is in the
-layout's logical coordinates, the space a compositor maps an absolute pointer device's range onto.
-GNOME and Plasma tell no ordinary client, and there isAvailable is False.
+Hyprland (through its request socket) tell any client of the session. GNOME Shell tells only its
+portals, so Linda ships an extension of its own, linux/gnome-shell, which tells it over the shell's
+connection to the session bus (see gnomeExtension). Every position here is in the layout's logical
+coordinates, the space a compositor maps an absolute pointer device's range onto. Plasma tells no
+ordinary client, and there isAvailable is False.
 """
 
 import json
@@ -30,9 +32,20 @@ _I3_HEADER = struct.Struct("<II")
 _I3_GET_OUTPUTS, _I3_GET_TREE = 3, 4
 
 
+#: The GNOME Shell extension's own name, its bus name and object, and its interface.
+GNOME_EXTENSION = "linda@mudb0y.github.io"
+GNOME_BUS_NAME = "org.gnome.Shell"
+GNOME_PATH = "/io/github/mudb0y/Linda/Shell"
+GNOME_INTERFACE = "io.github.mudb0y.Linda.Shell"
+#: Pixels a window's own size may differ from a rectangle the compositor gives and still be that one.
+SIZE_SLACK = 2
+
+
 @dataclass(frozen=True)
 class Window:
-	"""A window's content area in the layout, without the compositor's decorations."""
+	"""A window in the layout: its frame, what the person sees of it, without the compositor's
+	decorations and shadows; and its buffer, the client's whole surface, which can have shadows around
+	the frame, and which is the frame where the compositor does not tell it apart."""
 
 	pid: int
 	title: str
@@ -42,18 +55,84 @@ class Window:
 	height: int
 	focused: bool
 	visible: bool
+	buffer: tuple[int, int, int, int] | None = None
+
+	def origin(self, own: tuple[int, int, int, int] | None) -> tuple[int, int]:
+		"""Where the point the window's accessible positions are measured from is in the layout.
+
+		own is the top-level accessible's extents in its own space. A toolkit measures from the corner of
+		its whole surface (GTK 3, shadows included), from its frame (GTK 4), or from the content it draws
+		inside decorations of its own (Qt's title bar): the rectangle whose size is own's is the one, and
+		otherwise the content is taken to sit in the frame's middle across and at its bottom, borders
+		alike on three sides and a title bar above.
+		"""
+		frame = (self.x, self.y, self.width, self.height)
+		if not own:
+			return self.x, self.y
+		ownX, ownY, ownWidth, ownHeight = own
+		for rect in (frame, self.buffer):
+			if rect and abs(rect[2] - ownWidth) <= SIZE_SLACK and abs(rect[3] - ownHeight) <= SIZE_SLACK:
+				return rect[0] - ownX, rect[1] - ownY
+		border = max(0, (self.width - ownWidth) // 2)
+		top = max(0, self.height - ownHeight - border)
+		return self.x + border - ownX, self.y + top - ownY
 
 
 def compositor() -> str | None:
-	"""sway or hyprland when the session's compositor is one whose layout is read here, or None."""
+	"""sway, hyprland or gnome when the session's compositor is one whose layout is read here, or None."""
 	if not displayServer.isWayland():
 		return None
 	name = displayServer.compositor()
-	return name if name in ("sway", "hyprland") else None
+	return name if name in ("sway", "hyprland", "gnome") else None
 
 
 def isAvailable() -> bool:
+	"""Whether the compositor is one that can tell; on GNOME, whether or not the extension is on."""
 	return compositor() is not None
+
+
+def _gnomeCall(method: str):
+	"""The answer of the extension's method, unpacked; raises OSError when it does not answer."""
+	from gi.repository import Gio, GLib
+
+	try:
+		bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+		reply = bus.call_sync(
+			GNOME_BUS_NAME,
+			GNOME_PATH,
+			GNOME_INTERFACE,
+			method,
+			None,
+			None,
+			Gio.DBusCallFlags.NO_AUTO_START,
+			int(TIMEOUT * 1000),
+			None,
+		)
+	except GLib.Error as e:
+		raise OSError(e.message) from e
+	return reply.unpack()[0]
+
+
+def gnomeWindows(answer: str) -> list[Window]:
+	"""The extension's GetWindows: JSON of each window with its frame and buffer."""
+	found = []
+	for window in json.loads(answer):
+		x, y, width, height = (int(v) for v in window["frame"])
+		buffer = window.get("buffer")
+		found.append(
+			Window(
+				pid=int(window.get("pid") or 0),
+				title=window.get("title") or "",
+				x=x,
+				y=y,
+				width=width,
+				height=height,
+				focused=bool(window.get("focused")),
+				visible=bool(window.get("visible", True)),
+				buffer=tuple(int(v) for v in buffer) if buffer and len(buffer) == 4 else None,
+			),
+		)
+	return found
 
 
 def _receive(sock: socket.socket, size: int) -> bytes:
@@ -190,6 +269,8 @@ def windows() -> list[Window]:
 				return swayWindows(_i3Request(_I3_GET_TREE))
 			case "hyprland":
 				return hyprlandWindows(_hyprlandRequest("clients"))
+			case "gnome":
+				return gnomeWindows(_gnomeCall("GetWindows"))
 	except (OSError, ValueError, KeyError, TypeError):
 		pass
 	return []
@@ -203,6 +284,8 @@ def layout() -> tuple[int, int, int, int] | None:
 				return swayLayout(_i3Request(_I3_GET_OUTPUTS))
 			case "hyprland":
 				return hyprlandLayout(_hyprlandRequest("monitors"))
+			case "gnome":
+				return _box([dict(zip(("x", "y", "width", "height"), _gnomeCall("GetLayout"), strict=True))])
 	except (OSError, ValueError, KeyError, TypeError):
 		pass
 	return None

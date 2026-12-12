@@ -1412,9 +1412,37 @@ class GlobalCommands(ScriptableObject):
 		try:
 			pointer.moveToObjectPoint(obj, x, y)
 		except NoLinuxImplementation:
-			# Translators: Reported when the compositor does not tell where an object's window is.
-			ui.message(_("Cannot find where this window is on the screen"))
-			return
+			if displayServer.compositor() != "gnome":
+				# Translators: Reported when the compositor does not tell where an object's window is.
+				ui.message(_("Cannot find where this window is on the screen"))
+				return
+			from linuxPlatform import gnomeExtension
+
+			status = gnomeExtension.ensure()
+			if status is gnomeExtension.Status.READY:
+				try:
+					pointer.moveToObjectPoint(obj, x, y)
+				except NoLinuxImplementation:
+					# Translators: Reported when the compositor does not tell where an object's window is.
+					ui.message(_("Cannot find where this window is on the screen"))
+					return
+			else:
+				ui.message(
+					{
+						# Translators: Reported when Linda has installed its GNOME Shell extension, which
+						# it needs to move the mouse pointer and which GNOME loads only at sign-in.
+						gnomeExtension.Status.INSTALLED: _(
+							"Linda installed its GNOME Shell extension. Log out and back in, then try again.",
+						),
+						# Translators: Reported when Linda's GNOME Shell extension is installed but off.
+						gnomeExtension.Status.OFF: _(
+							"Linda's GNOME Shell extension is off. Turn it on in the Extensions app.",
+						),
+						# Translators: Reported when Linda's GNOME Shell extension cannot be found.
+						gnomeExtension.Status.MISSING: _("Linda's GNOME Shell extension is not installed."),
+					}[status],
+				)
+				return
 		if displayServer.isWayland():
 			# The desktop finds no object at a point of the layout, every position being a window's.
 			api.setMouseObject(obj)

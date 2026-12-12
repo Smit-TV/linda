@@ -143,9 +143,16 @@ def moveTo(x: int, y: int) -> None:
 	_sendAbsolute(*absolutePosition(x, y, layout))
 
 
-def moveToWindowPoint(pid: int, title: str | None, x: int, y: int) -> None:
+def moveToWindowPoint(
+	pid: int,
+	title: str | None,
+	x: int,
+	y: int,
+	own: tuple[int, int, int, int] | None = None,
+) -> None:
 	"""Place the pointer at (x, y) measured from the corner of process pid's window named title, as
-	AT-SPI measures every position in a Wayland session."""
+	AT-SPI measures every position in a Wayland session; own is that window's accessible's extents in
+	its own space, which tell where on the window its toolkit measures from (see Window.origin)."""
 	from linuxPlatform import waylandWindows
 
 	if not canMoveTo():
@@ -154,7 +161,8 @@ def moveToWindowPoint(pid: int, title: str | None, x: int, y: int) -> None:
 	layout = waylandWindows.layout()
 	if window is None or layout is None:
 		raise NoLinuxImplementation("the mouse pointer", "the compositor does not tell where the window is")
-	_sendAbsolute(*absolutePosition(window.x + x, window.y + y, layout))
+	originX, originY = window.origin(own)
+	_sendAbsolute(*absolutePosition(originX + x, originY + y, layout))
 
 
 def keyState(vkCode: int) -> int:

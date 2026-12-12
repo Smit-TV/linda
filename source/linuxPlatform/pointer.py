@@ -116,14 +116,16 @@ def moveToObjectPoint(obj, x: int, y: int) -> None:
 	pid = getattr(obj, "processID", None)
 	if node is None or not pid:
 		raise NoLinuxImplementation("the mouse pointer", "the object is in no window Linda can place")
-	title = None
+	title = own = None
 	try:
 		window = atspiClient.client.topLevel(node)
 		if window is not None:
 			title = atspiClient.client.name(window)
+			extents = atspiClient.client.extents(window)
+			own = tuple(extents) if extents else None
 	except NodeGone:
 		pass
-	waylandMouse.moveToWindowPoint(pid, title, x, y)
+	waylandMouse.moveToWindowPoint(pid, title, x, y, own)
 
 
 def _connection():
