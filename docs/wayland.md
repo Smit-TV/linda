@@ -144,7 +144,8 @@ The following results come mainly from NixOS virtual machines. A user also repor
 ### Across desktops
 
 * The tests covered starting Linda, using Insert and Caps Lock as modifiers, typing echo and Polish AltGr characters. They also checked that the keyboard was released when Linda froze, that restarting the service restored access and that the emergency chord worked. In the freeze tests, typing reached applications again after about three seconds.
-* Mouse commands, mouse tracking, Screen Curtain and Visual Highlight are unavailable on Wayland. **Your screen remains visible even if you previously enabled Screen Curtain.**
+* Mouse tracking, the mouse wheel commands, moving between the mouse and the navigator object, Screen Curtain and Visual Highlight are unavailable on Wayland. **Your screen remains visible even if you previously enabled Screen Curtain.**
+* Left and right click and the mouse button locks work through linda-keyd, whose virtual keyboard is also an absolute pointer. Without the service they say "Not available in this Wayland session". Linda can't learn where the pointer is in a Wayland session, so it only knows where it last put it, and a left-handed mouse setting isn't followed. So far only Linda's and the service's own tests cover this.
 * The service leaves devices that combine a keyboard and a pointing device alone. Linda reports this and their keys go directly to applications.
 * If Orca is running too, you may hear speech twice and lose access to Orca's Insert commands.
 * We have limited information about COSMIC, Hyprland, niri, river, labwc and Steam's gamescope session. On an unrecognised desktop Linda uses the system keyboard layout, which may differ from the one configured in the desktop.

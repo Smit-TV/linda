@@ -38,6 +38,7 @@ FEATURES = (
 	| keydClient.FEATURE_LATE_PASS
 	| keydClient.FEATURE_VIRTUAL_SEEN
 	| keydClient.FEATURE_CONTROLLER
+	| keydClient.FEATURE_POINTER
 )
 #: Losses of the helper within LOSS_SPAN seconds after which NVDA says the helper keeps stopping, and
 #: no more of them until the losses thin out again.
@@ -514,6 +515,32 @@ class WaylandRoute(RoutedKeySource):
 	def canSend(self) -> bool:
 		"""Whether a key sent to the programs goes anywhere."""
 		return self._sender() is not None
+
+	def _pointer(self) -> KeySource | None:
+		kernel = self._kernel
+		if kernel is not None and getattr(kernel, "canPoint", False):
+			return kernel
+		return None
+
+	@property
+	def canPoint(self) -> bool:
+		"""Whether a pointer move or click sent goes anywhere: through linda-keyd's virtual keyboard, which
+		is an absolute pointer too, as no program may move the pointer in a Wayland session."""
+		return self._pointer() is not None
+
+	def pointerMove(self, x: int, y: int) -> None:
+		"""Move the pointer to x and y, each 0 to keydClient.POINTER_MAX across the whole desktop."""
+		if (kernel := self._pointer()) is not None:
+			kernel.pointerMove(x, y)
+
+	def pointerButton(self, button: int, down: bool) -> None:
+		"""Press or release keydClient.POINTER_LEFT, POINTER_RIGHT or POINTER_MIDDLE."""
+		if (kernel := self._pointer()) is not None:
+			kernel.pointerButton(button, down)
+
+	def isPointerButtonDown(self, button: int) -> bool:
+		kernel = self._kernel
+		return kernel is not None and bool(getattr(kernel, "isPointerButtonDown", lambda _b: False)(button))
 
 	def keyState(self, vkCode: int) -> int:
 		kernel = self._kernel
