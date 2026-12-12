@@ -1378,9 +1378,10 @@ class GlobalCommands(ScriptableObject):
 		):
 			x = reviewPositionStartPoint.x
 			y = reviewPositionStartPoint.y
+			target = reviewPosition.obj
 
 		else:
-			navigatorObject = api.getNavigatorObject()
+			navigatorObject = target = api.getNavigatorObject()
 			# This script is available on the lock screen via getSafeScripts, as such
 			# ensure the navigatorObject does not contain secure information
 			# before navigating to this object
@@ -1398,12 +1399,57 @@ class GlobalCommands(ScriptableObject):
 			x = left + (width // 2)
 			y = top + (height // 2)
 
-		from linuxPlatform import pointer
-		if not pointer.canMoveToAbsolute():
+		self._moveMouseTo(target, x, y)
+
+	def _moveMouseTo(self, obj, x: int, y: int) -> None:
+		"""Move the pointer to (x, y) in obj's positions, which are its window's in a Wayland session."""
+		from linuxPlatform import NoLinuxImplementation, displayServer, pointer
+
+		if not pointer.canMoveToObjects():
+			# Translators: Reported when the mouse pointer cannot be moved in a Wayland session.
 			ui.message(_("Not available in this Wayland session."))
 			return
-		winUser.setCursorPos(x, y)
-		mouseHandler.executeMouseMoveEvent(x, y)
+		try:
+			pointer.moveToObjectPoint(obj, x, y)
+		except NoLinuxImplementation:
+			# Translators: Reported when the compositor does not tell where an object's window is.
+			ui.message(_("Cannot find where this window is on the screen"))
+			return
+		if displayServer.isWayland():
+			# The desktop finds no object at a point of the layout, every position being a window's.
+			api.setMouseObject(obj)
+		else:
+			mouseHandler.executeMouseMoveEvent(x, y)
+
+	@script(
+		# Translators: Input help mode message for move mouse to focus command.
+		description=_("Moves the mouse pointer to the focused object, at its caret if it has one"),
+		category=SCRCAT_MOUSE,
+		gestures=("kb:NVDA+control+numpadDivide", "kb(laptop):NVDA+control+shift+m"),
+	)
+	def script_moveMouseToFocus(self, gesture: inputCore.InputGesture):
+		focus = api.getFocusObject()
+		if objectBelowLockScreenAndWindowsIsLocked(focus):
+			ui.message(gui.blockAction.Context.WINDOWS_LOCKED.translatedMessage)
+			return
+		point = None
+		try:
+			caret = focus.makeTextInfo(textInfos.POSITION_CARET)
+			point = caret.pointAtStart
+		except (NotImplementedError, LookupError, RuntimeError):
+			pass
+		if point is not None:
+			x, y = point.x, point.y
+		else:
+			try:
+				(left, top, width, height) = focus.location
+			except:  # noqa: E722
+				# Translators: Reported when the object has no location for the mouse to move to it.
+				ui.message(_("Object has no location"))
+				return
+			x = left + (width // 2)
+			y = top + (height // 2)
+		self._moveMouseTo(focus, x, y)
 
 	@script(
 		description=_(
@@ -5290,6 +5336,7 @@ platformFeatures.hideUnsupportedScripts(
 		"mouseScrollLeft": Feature.MOUSE_INJECTION,
 		"mouseScrollRight": Feature.MOUSE_INJECTION,
 		"moveMouseToNavigatorObject": Feature.MOUSE_INJECTION,
+		"moveMouseToFocus": Feature.MOUSE_INJECTION,
 		"moveNavigatorObjectToMouse": Feature.POINTER,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
 		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,

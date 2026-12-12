@@ -221,3 +221,51 @@ result = {"layout": layout, "windows": windows, "asked": asked}
 		"asked": ["j/monitors", "j/clients"],
 	}
 
+
+MOVE_TO_FOCUS = """
+import languageHandler
+
+languageHandler.setLanguage("en")
+import NVDAHelper  # noqa: F401
+import api
+import globalCommands
+import mouseHandler
+import ui
+from linuxPlatform import pointer
+from locationHelper import RectLTWH
+
+
+class Focus:
+	location = RectLTWH(100, 50, 40, 20)
+	isBelowLockScreen = False
+
+	def makeTextInfo(self, position):
+		raise NotImplementedError
+
+
+focus = Focus()
+moves, spoken, mouseObjects = [], [], []
+api.getFocusObject = lambda: focus
+api.setMouseObject = lambda obj: mouseObjects.append(obj is focus) or True
+mouseHandler.executeMouseMoveEvent = lambda x, y: mouseObjects.append((x, y))
+pointer.canMoveToObjects = lambda: True
+pointer.moveToObjectPoint = lambda obj, x, y: moves.append((obj is focus, x, y))
+ui.message = spoken.append
+globalCommands.commands.script_moveMouseToFocus(None)
+pointer.canMoveToObjects = lambda: False
+globalCommands.commands.script_moveMouseToFocus(None)
+result = {"moves": moves, "spoken": spoken, "mouseObjects": mouseObjects}
+"""
+
+
+@pytest.mark.rigSession("x11", "wayland")
+def test_moveMouseToFocusPlacesThePointerAtTheFocusCentre(tmp_path):
+	done = harness.runChild(tmp_path, MOVE_TO_FOCUS)
+	done.assertClean()
+	wayland = harness.rigSession() != "x11"
+	assert done.value == {
+		"moves": [[True, 120, 60]],
+		"spoken": ["Not available in this Wayland session."],
+		# A Wayland layout has no objects at its points, so the focus itself becomes the mouse's object.
+		"mouseObjects": [True] if wayland else [[120, 60]],
+	}
