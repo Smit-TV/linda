@@ -254,7 +254,12 @@ surface = Node("Wayland surface container", (0, 29, 1920, 1171))
 windowGroup = Node("Window group", (0, 0, 1920, 1200), [Node("Wayland window", (0, 29, 1920, 1171), [surface])])
 background = Node("overview background", (0, 0, 1920, 1200))
 overview = Node("Overview", (0, 0, 1920, 1200), [background])
-screen = Node("", (0, 0, 1920, 1200), [windowGroup, overview, bar])
+wifiLabel = Node("Wi-Fi", (1602, 185, 32, 19))
+wifi = Node("", (1563, 181, 124, 44), [wifiLabel])
+# Quick settings, in a layer with no size whose content has its own place.
+quickSettings = Node("", None, [Node("", (1544, 29, 370, 327), [wifi])])
+emptyLayer = Node("", None, [])
+screen = Node("", (0, 0, 1920, 1200), [windowGroup, overview, bar, quickSettings, emptyLayer])
 # The stage's own extents are not where it is.
 stage = Node("Main stage", (0, 55, 89, 56), [screen])
 shellApp = Node("gnome-shell", (0, 0, 0, 0), [stage])
@@ -329,6 +334,11 @@ def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_p
 		window = pointer.objectAtScreenPoint(960, 600)
 		result["window"] = [window[0].name, window[1], window[2]]
 		result["windowsAsked"] = windowsAsked
+		# Quick settings, open over the window, in their layer with no size.
+		found = shellWindows.shellNodeAt(1610, 190)
+		result["quickSettings"] = repr(found[0])
+		quickSettings.shown = False
+		result["quickSettingsClosed"] = shellWindows.shellNodeAt(1610, 190)
 		"""
 		),
 	)
@@ -341,3 +351,5 @@ def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_p
 	assert value["overWindow"] is None
 	assert value["window"] == ["text field", 860, 550]
 	assert value["windowsAsked"] == [[960, 600]]
+	assert value["quickSettings"] == "Wi-Fi"
+	assert value["quickSettingsClosed"] is None

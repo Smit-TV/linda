@@ -850,7 +850,11 @@ class FakeNamedByContent(gnome_shell.NamedByContent, FakeObj):
 
 
 item = makeObj(FakeNamedByContent, controlTypes.Role.LISTITEM, "")
+# Quick settings' toggles have no name of their own: their labels name them.
+toggleClasses = []
+FakeApp().chooseNVDAObjectOverlayClasses(makeObj(FakeObj, controlTypes.Role.TOGGLEBUTTON, ""), toggleClasses)
 result = {
+	"toggle": [cls.__name__ for cls in toggleClasses],
 	"box": box.beTransparentToMouse,
 	"button": button.beTransparentToMouse,
 	"clockText": clockText.beTransparentToMouse,
@@ -861,6 +865,7 @@ result = {
 """,
 	)
 	assert value == {
+		"toggle": ["NamedByContent"],
 		"box": True,
 		"button": False,
 		"clockText": True,
