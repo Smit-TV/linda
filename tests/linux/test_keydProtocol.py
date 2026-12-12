@@ -39,6 +39,7 @@ SHARED_NAMES = (
 	"TYPE",
 	"LATE_PASS",
 	"SET_CONTROLLER",
+	"MOUSE",
 	"WELCOME",
 	"GOODBYE",
 	"KEY",
@@ -55,6 +56,7 @@ SHARED_NAMES = (
 	"FEATURE_LATE_PASS",
 	"FEATURE_VIRTUAL_SEEN",
 	"FEATURE_CONTROLLER",
+	"FEATURE_MOUSE",
 	"CONTROLLER_OFF",
 	"CONTROLLER_BUTTONS",
 	"CONTROLLER_BUTTONS_AND_STICKS",
@@ -141,6 +143,7 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		"TYPE": client._TYPE,
 		"LATE_PASS": client._LATE_PASS,
 		"SET_CONTROLLER": client._SET_CONTROLLER,
+		"MOUSE": client._MOUSE,
 		"WELCOME": client._WELCOME,
 		"GOODBYE": client._GOODBYE,
 		"KEY": client._KEY,
@@ -172,10 +175,19 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		"TYPE": client.typeKey(1, 30, True, client.TYPE_DECIDE),
 		"LATE_PASS": client.latePass(1, 2),
 		"SET_CONTROLLER": client.setController(client.CONTROLLER_BUTTONS, 25),
+		"MOUSE": client.mouseEvent(2, 0, -1),
 	}
 	for name, message in built.items():
 		assert len(message) == struct.calcsize(layouts[name]), name
 		assert message[0] == getattr(client, name), name
+
+
+def test_mouseMessagesAreRelativeAndBounded(client: types.ModuleType):
+	assert client.mouseEvent(2, 0, -12) == struct.pack("<BHHI", client.MOUSE, 2, 0, -12 & 0xFFFFFFFF)
+	assert client.mouseEvent(1, 0x110, 1) == struct.pack("<BHHI", client.MOUSE, 1, 0x110, 1)
+	for event in ((3, 0, 1), (2, 0x35, 1), (1, 0x110, 2), (2, 1, 32768)):
+		with pytest.raises(ValueError):
+			client.mouseEvent(*event)
 
 
 def test_bothClientsNumberThingsAsTheHelperDoes(client: types.ModuleType, guest: types.ModuleType):
@@ -195,10 +207,11 @@ def test_bothClientsNumberThingsAsTheHelperDoes(client: types.ModuleType, guest:
 	assert {f"VIRTUAL_{name}": value for value, name in guest.VIRTUAL_STATUSES.items()} == statuses
 	assert set(client.TYPED_NAMES) == set(outcomes.values())
 	# The helper grants FEATURE_WAIT, FEATURE_TYPING, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN,
-	# and FEATURE_CONTROLLER.
+	# FEATURE_CONTROLLER and FEATURE_MOUSE.
 	assert re.search(
 		r"^pub const FEATURES_KNOWN: u32 =\s+"
-		r"FEATURE_WAIT \| FEATURE_TYPING \| FEATURE_LATE_PASS \| FEATURE_VIRTUAL_SEEN \| FEATURE_CONTROLLER;$",
+		r"FEATURE_WAIT\s*\|\s*FEATURE_TYPING\s*\|\s*FEATURE_LATE_PASS\s*\|\s*"
+		r"FEATURE_VIRTUAL_SEEN\s*\|\s*FEATURE_CONTROLLER\s*\|\s*FEATURE_MOUSE;$",
 		PROTOCOL.read_text(),
 		re.MULTILINE,
 	)

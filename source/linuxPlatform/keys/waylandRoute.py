@@ -38,6 +38,7 @@ FEATURES = (
 	| keydClient.FEATURE_LATE_PASS
 	| keydClient.FEATURE_VIRTUAL_SEEN
 	| keydClient.FEATURE_CONTROLLER
+	| keydClient.FEATURE_MOUSE
 )
 #: Losses of the helper within LOSS_SPAN seconds after which NVDA says the helper keeps stopping, and
 #: no more of them until the losses thin out again.
@@ -292,6 +293,17 @@ class WaylandRoute(RoutedKeySource):
 		if kernel is not None and self._watch is not None:
 			self._watch.released(kernel)
 		return super()._dropKernel()
+
+	def canInjectMouse(self) -> bool:
+		kernel = self._kernel
+		return bool(kernel is not None and getattr(kernel, "canInjectMouse", False))
+
+	def injectMouse(self, kind: int, code: int, value: int) -> bool:
+		kernel = self._kernel
+		if kernel is None or not getattr(kernel, "canInjectMouse", False):
+			return False
+		kernel.injectMouse(kind, code, value)
+		return True
 
 	def _onKernelHeld(self, kernel: KeySource) -> None:
 		super()._onKernelHeld(kernel)

@@ -116,6 +116,14 @@ def isRunning() -> bool:
 	return _refCount > 0
 
 
+def canInjectMouse() -> bool:
+	return bool(_source is not None and getattr(_source, "canInjectMouse", lambda: False)())
+
+
+def injectMouse(kind: int, code: int, value: int) -> bool:
+	return bool(_source is not None and getattr(_source, "injectMouse", lambda *_: False)(kind, code, value))
+
+
 def _startSource() -> None:
 	global _source, _watcher, _captureBound
 	_installLogMask()

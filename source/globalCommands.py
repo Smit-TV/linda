@@ -298,6 +298,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadDivide", "kb(laptop):NVDA+["),
 	)
 	def script_leftMouseClick(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		# Translators: Reported when left mouse button is clicked.
 		ui.message(_("Left click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_LEFTDOWN, 0, 0)
@@ -310,6 +315,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadMultiply", "kb(laptop):NVDA+]"),
 	)
 	def script_rightMouseClick(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		# Translators: Reported when right mouse button is clicked.
 		ui.message(_("Right click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_RIGHTDOWN, 0, 0)
@@ -322,6 +332,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:shift+numpadDivide", "kb(laptop):NVDA+control+["),
 	)
 	def script_toggleLeftMouseButton(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		if mouseHandler.isLeftMouseButtonLocked():
 			mouseHandler.unlockLeftMouseButton()
 		else:
@@ -334,6 +349,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:shift+numpadMultiply", "kb(laptop):NVDA+control+]"),
 	)
 	def script_toggleRightMouseButton(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		if mouseHandler.isRightMouseButtonLocked():
 			mouseHandler.unlockRightMouseButton()
 		else:
@@ -1378,6 +1398,10 @@ class GlobalCommands(ScriptableObject):
 			x = left + (width // 2)
 			y = top + (height // 2)
 
+		from linuxPlatform import pointer
+		if not pointer.canMoveToAbsolute():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		winUser.setCursorPos(x, y)
 		mouseHandler.executeMouseMoveEvent(x, y)
 

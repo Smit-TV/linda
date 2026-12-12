@@ -481,9 +481,15 @@ pub const FEATURE_VIRTUAL_SEEN: u32 = 8;
 /// SET_CONTROLLER and CONTROLLER_INPUT: the helper watches game controllers without grabbing them
 /// and tells the client when a button is pressed or a stick or trigger crosses the dead zone.
 pub const FEATURE_CONTROLLER: u32 = 16;
+/// MOUSE: the client may send relative pointer events through the authorized virtual device.
+pub const FEATURE_MOUSE: u32 = 32;
 /// The features this helper grants.
-pub const FEATURES_KNOWN: u32 =
-    FEATURE_WAIT | FEATURE_TYPING | FEATURE_LATE_PASS | FEATURE_VIRTUAL_SEEN | FEATURE_CONTROLLER;
+pub const FEATURES_KNOWN: u32 = FEATURE_WAIT
+    | FEATURE_TYPING
+    | FEATURE_LATE_PASS
+    | FEATURE_VIRTUAL_SEEN
+    | FEATURE_CONTROLLER
+    | FEATURE_MOUSE;
 /// How many of the KEYs last sent the helper remembers, with [`FEATURE_LATE_PASS`], to judge a
 /// LATE_PASS by. A client names a press it has just been sent as the second, one still waiting
 /// for its verdict, and as the first a modifier the user is still holding; a thousand KEYs is some
@@ -553,6 +559,9 @@ pub const LATE_PASS: u8 = 0x07;
 /// `<BBB`, with [`FEATURE_CONTROLLER`]: type, mode ([`CONTROLLER_OFF`], [`CONTROLLER_BUTTONS`] or
 /// [`CONTROLLER_BUTTONS_AND_STICKS`]), and stick dead zone in percent (0 to 95).
 pub const SET_CONTROLLER: u8 = 0x08;
+/// `<BHHI`, with [`FEATURE_MOUSE`]: event type, code and value. Only relative motion, wheel and
+/// mouse buttons are accepted; absolute coordinates are deliberately unsupported.
+pub const MOUSE: u8 = 0x09;
 pub const CONTROLLER_OFF: u8 = 0;
 pub const CONTROLLER_BUTTONS: u8 = 1;
 pub const CONTROLLER_BUTTONS_AND_STICKS: u8 = 2;
@@ -733,6 +742,12 @@ pub enum FromClient {
     SetController {
         mode: ControllerMode,
         deadzone: u8,
+    },
+    /// MOUSE, with FEATURE_MOUSE: event type, code, and value.
+    Mouse {
+        kind: u16,
+        code: u16,
+        value: i32,
     },
 }
 
@@ -1069,6 +1084,12 @@ impl FromClient {
                 b.push(*mode as u8);
                 b.push(*deadzone);
             }
+            FromClient::Mouse { kind, code, value } => {
+                b.push(MOUSE);
+                b.extend_from_slice(&kind.to_le_bytes());
+                b.extend_from_slice(&code.to_le_bytes());
+                b.extend_from_slice(&value.to_le_bytes());
+            }
         }
         b
     }
@@ -1088,6 +1109,20 @@ impl FromClient {
             }
             Some(&SET_CONTROLLER) if features & FEATURE_CONTROLLER != 0 => {
                 FromClient::decode_set_controller(m)
+            }
+            Some(&MOUSE) if features & FEATURE_MOUSE != 0 => {
+                let mut r = Reader::new(m)?;
+                r.fixed("MOUSE", 9)?;
+                let (kind, code, value) = (r.u16(), r.u16(), r.u32() as i32);
+                if !matches!((kind, code), (2, 0 | 1 | 6 | 8) | (1, 272..=276))
+                    || (kind == 1 && !matches!(value, 0 | 1))
+                    || value.unsigned_abs() > 32767
+                {
+                    return Err(Malformed(
+                        "MOUSE event is outside the allowed relative pointer events".into(),
+                    ));
+                }
+                Ok(FromClient::Mouse { kind, code, value })
             }
             _ => FromClient::decode(m),
         }
@@ -1375,6 +1410,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mouse_is_a_granted_relative_event_only() {
+        let m = [MOUSE, 2, 0, 0, 0, 244, 255, 255, 255];
+        assert_eq!(
+            FromClient::decode_granted(&m, FEATURE_MOUSE),
+            Ok(FromClient::Mouse {
+                kind: 2,
+                code: 0,
+                value: -12,
+            })
+        );
+        assert!(FromClient::decode_granted(&m, FEATURE_WAIT).is_err());
+        for bad in [
+            [MOUSE, 3, 0, 0, 0, 1, 0, 0, 0],
+            [MOUSE, 2, 53, 0, 0, 1, 0, 0, 0],
+            [MOUSE, 1, 0x10, 1, 0, 2, 0, 0, 0],
+            [MOUSE, 2, 0, 0, 0, 0, 0, 1, 0],
+        ] {
+            assert!(
+                FromClient::decode_granted(&bad, FEATURE_MOUSE).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
     /// The sizes the module's documentation gives as Python struct formats.
     #[test]
     fn the_layouts_are_the_documented_sizes() {
@@ -1480,10 +1540,11 @@ mod tests {
             FEATURE_LATE_PASS,
             FEATURE_VIRTUAL_SEEN,
             FEATURE_CONTROLLER,
+            FEATURE_MOUSE,
         ];
         assert!(features.iter().all(|f| f.count_ones() == 1));
-        assert_eq!(features.iter().fold(0, |all, f| all | f), 0b1_1111);
-        assert_eq!(FEATURES_KNOWN, 0b1_1111);
+        assert_eq!(features.iter().fold(0, |all, f| all | f), 0b11_1111);
+        assert_eq!(FEATURES_KNOWN, 0b11_1111);
         let client = [
             HELLO,
             START,
@@ -1540,7 +1601,8 @@ mod tests {
             | FEATURE_WAIT
             | FEATURE_LATE_PASS
             | FEATURE_VIRTUAL_SEEN
-            | FEATURE_CONTROLLER;
+            | FEATURE_CONTROLLER
+            | FEATURE_MOUSE;
         let [typed, late] = planned_client_messages();
         for (m, asked, dropped_for) in [
             (typed, every, None),

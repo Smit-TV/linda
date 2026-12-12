@@ -1112,6 +1112,18 @@ impl<D: Devices> Core<D> {
                 c.controller_mode = mode;
                 c.controller_deadzone = deadzone;
             }
+            FromClient::Mouse { .. } if c.features & FEATURE_MOUSE != 0 && !c.wants => {}
+            FromClient::Mouse { kind, code, value } if c.features & FEATURE_MOUSE != 0 => {
+                let event = InputEvent { kind, code, value };
+                if let Virt::Ready(v) = &mut self.virt {
+                    if let Err(_error) = v.emit_frame(&[event]) {
+                        log!("the virtual pointer did not take an input event");
+                    }
+                }
+            }
+            FromClient::Mouse { .. } => {
+                self.drop_later(Goodbye::Malformed, "MOUSE without FEATURE_MOUSE".into())
+            }
         }
     }
 
@@ -2736,6 +2748,7 @@ fn name(m: &FromClient) -> &'static str {
         FromClient::Type { .. } => "TYPE",
         FromClient::LatePass { .. } => "LATE_PASS",
         FromClient::SetController { .. } => "SET_CONTROLLER",
+        FromClient::Mouse { .. } => "MOUSE",
     }
 }
 

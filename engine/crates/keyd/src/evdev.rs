@@ -730,6 +730,22 @@ fn virtual_bits() -> Vec<(Opcode, u16)> {
             .map(|c| (UI_SET_KEYBIT, c)),
     );
     bits.extend(CONSUMER_RELS.into_iter().map(|c| (UI_SET_RELBIT, c)));
+    bits.extend(
+        [keys::REL_X, keys::REL_Y, keys::REL_WHEEL, keys::REL_HWHEEL]
+            .into_iter()
+            .map(|c| (UI_SET_RELBIT, c)),
+    );
+    bits.extend(
+        [
+            keys::BTN_LEFT,
+            keys::BTN_RIGHT,
+            keys::BTN_MIDDLE,
+            keys::BTN_SIDE,
+            keys::BTN_EXTRA,
+        ]
+        .into_iter()
+        .map(|c| (UI_SET_KEYBIT, c)),
+    );
     bits.extend(LEDS.into_iter().map(|l| (UI_SET_LEDBIT, l)));
     bits
 }
@@ -1100,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn the_virtual_keyboard_has_the_consumer_controls_it_passes_on() {
+    fn the_virtual_device_has_keyboard_consumer_and_relative_pointer_controls() {
         let bits = virtual_bits();
         let has = |op: Opcode, code: u16| bits.contains(&(op, code));
         for t in [EV_KEY, EV_REL, EV_ABS, EV_LED, EV_REP] {
@@ -1113,16 +1129,28 @@ mod tests {
         for code in CONSUMER_RELS {
             assert!(has(UI_SET_RELBIT, code), "{code:#x}");
         }
-        // Nothing that would make it a pointer, a joystick or a tablet pad: no other axis, and of
-        // the buttons only those of consumer controls.
+        for code in [keys::REL_X, keys::REL_Y, keys::REL_WHEEL, keys::REL_HWHEEL] {
+            assert!(has(UI_SET_RELBIT, code), "{code:#x}");
+        }
+        for code in [
+            keys::BTN_LEFT,
+            keys::BTN_RIGHT,
+            keys::BTN_MIDDLE,
+            keys::BTN_SIDE,
+            keys::BTN_EXTRA,
+        ] {
+            assert!(has(UI_SET_KEYBIT, code), "{code:#x}");
+        }
         assert_eq!(
             bits.iter().filter(|(op, _)| *op == UI_SET_RELBIT).count(),
-            CONSUMER_RELS.len()
+            CONSUMER_RELS.len() + 4
         );
         for (op, code) in &bits {
             if *op == UI_SET_KEYBIT {
                 assert!(
-                    is_virtual_key(*code) || CONSUMER_BUTTONS.contains(code),
+                    is_virtual_key(*code)
+                        || CONSUMER_BUTTONS.contains(code)
+                        || (keys::BTN_LEFT..=keys::BTN_EXTRA).contains(code),
                     "{code:#x}"
                 );
             }

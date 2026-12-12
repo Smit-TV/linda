@@ -19,7 +19,7 @@ class Feature(Enum):
 	VISUAL_HIGHLIGHT = auto()
 	#: Querying and following the pointer, and finding the object under it.
 	POINTER = auto()
-	#: Sending mouse clicks and moves. Wayland supports injection through a virtual input device.
+	#: Sending mouse clicks and moves.
 	MOUSE_INJECTION = auto()
 	#: Following the pointer as it moves, and the audio coordinates it plays.
 	MOUSE_TRACKING = auto()

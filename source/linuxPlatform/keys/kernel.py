@@ -884,6 +884,19 @@ class KernelKeySource:
 			and not self._lost
 		)
 
+	@property
+	def canInjectMouse(self) -> bool:
+		return bool(
+			self._environment is not None
+			and self._welcome.features & keydClient.FEATURE_MOUSE
+			and not self._lost
+			and self.isVirtualReady
+		)
+
+	def injectMouse(self, kind: int, code: int, value: int) -> None:
+		if self.canInjectMouse:
+			self._post(lambda: self._send(keydClient.mouseEvent(kind, code, value)))
+
 	def _currentLockKeys(self) -> dict[int, int]:
 		if self._environment is not None:
 			return self._lockKeys

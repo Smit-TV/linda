@@ -855,7 +855,7 @@ class AtSpiBuffer(VirtualBuffer):
 
 	def _activateNVDAObject(self, obj, *, _retried: bool = False):
 		self._pendingActivateRetry = None
-		canClick = pointer.canInject()
+		canClick = pointer.canMoveToAbsolute()
 		desktop = api.getDesktopObject()
 		cur = obj
 		tried = bool(cur and cur != self.rootNVDAObject and cur != desktop)

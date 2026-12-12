@@ -189,7 +189,7 @@ if get_option('program')
   # What the Linux side imports beyond the standard library, and the GObject typelibs it asks for.
   # The last five are the Markdown extensions md2html builds the user guide with.
   modules = [
-    'bleak', 'configobj', 'cryptography', 'detect_secrets', 'evdev', 'fast_diff_match_patch', 'fuzzysearch',
+    'bleak', 'configobj', 'cryptography', 'detect_secrets', 'fast_diff_match_patch', 'fuzzysearch',
     'gi', 'louis', 'lxml', 'markdown', 'nh3', 'pyphen', 'regex', 'requests', 'schedule',
     'serial', 'url_normalize', 'wx', 'xkbcommon', 'Xlib',
     'l2m4m', 'markdown_link_attr_modifier', 'mdx_gh_links', 'mdx_truly_sane_lists', 'pymdownx',
@@ -198,7 +198,7 @@ if get_option('program')
   # What it imports where it is there, and does without where it is not: pywayland reads the keymap a
   # Wayland compositor gives its clients, and without it a Wayland session's keys are read in the layout
   # the desktop's settings name.
-  optional_modules = ['pywayland']
+  optional_modules = ['evdev', 'pywayland']
   module_probe = '''
 import importlib
 import sys

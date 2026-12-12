@@ -721,7 +721,7 @@ class BrowseModeTreeInterceptor(treeInterceptorHandler.TreeInterceptor):
 		"""
 		from linuxPlatform import pointer
 
-		canClick = pointer.canInject()
+		canClick = pointer.canMoveToAbsolute()
 		desktop = api.getDesktopObject()
 		# A walk that reaches the root has had every action fail, and under a compositor no element has
 		# a location to climb out at, so without the pointer that is where it ends. Never climb onto the

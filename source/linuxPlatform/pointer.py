@@ -85,6 +85,11 @@ def canInject() -> bool:
 	return waylandMouse.canInject()
 
 
+def canMoveToAbsolute() -> bool:
+	"""Whether the session has a reliable screen-coordinate pointer positioning API."""
+	return isAvailable()
+
+
 def _connection():
 	"""The connection events are sent on, opened at first use; call with _lock held."""
 	global _display

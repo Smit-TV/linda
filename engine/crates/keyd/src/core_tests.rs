@@ -5824,6 +5824,31 @@ fn consumer_controls_of_a_keyboard_taken_go_out_a_report_at_a_time_and_are_never
 }
 
 #[test]
+fn mouse_events_use_the_authorized_virtual_device_only_while_capture_is_requested() {
+    let mut t = T::new();
+    t.w.plug("AT Translated Set 2 keyboard");
+    let granted = t.admit_asking(CLIENT, FEATURE_MOUSE);
+    assert_eq!(granted, FEATURE_MOUSE);
+    t.send(FromClient::Mouse {
+        kind: EV_REL,
+        code: REL_X,
+        value: 12,
+    });
+    assert!(t.w.frames().is_empty(), "mouse input before START went out");
+
+    t.send(FromClient::Start);
+    t.pass(VIRTUAL_SETTLE);
+    t.send(FromClient::Mouse {
+        kind: EV_REL,
+        code: REL_X,
+        value: 12,
+    });
+    assert_eq!(t.w.frames(), vec![vec![(EV_REL, REL_X, 12)]]);
+    t.send(FromClient::Stop);
+    t.assert_let_go();
+}
+
+#[test]
 fn consumer_controls_read_after_a_press_wait_for_its_verdict_in_order() {
     let (mut t, k) = T::capturing_consumer();
     t.press(k, KEY_A);
