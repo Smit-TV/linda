@@ -43,6 +43,12 @@ scrBmpObj = None
 #: The time (in seconds) at which the last mouse event occurred.
 #: @type: float
 lastMouseEventTime = 0
+#: Milliseconds after a move at which the object under a pointer at rest is asked for again while the one
+#: found may be a guess (NVDAObject.mayBeGuessAtPoint), which is not reported until the last: Chromium
+#: has the right one some 50 ms on, later on a busy page.
+POINT_ASKED_AGAIN_MS = (150, 500)
+#: The timer that asks for the object under the pointer again, stopped by the next move.
+_askAgainTimer = None
 
 SHAPE_REPORT_DELAY = 100
 
@@ -214,14 +220,18 @@ def getTotalWidthAndHeightAndMinimumPosition(displays: list[wx.Rect]) -> tuple[i
 	return (totalWidth, totalHeight, wx.Point(smallestX, smallestY))
 
 
-def executeMouseMoveEvent(x, y):
+def executeMouseMoveEvent(x, y, asked: int = 0):
+	"""The mouse moved to x, y; asked is how many times the object under the pointer, at rest there, was
+	asked for before, a further ask playing no audio coordinates."""
+	global _askAgainTimer
 	desktopObject = api.getDesktopObject()
+	movedTo = (x, y)
 	displays = [wx.Display(i).GetGeometry() for i in range(wx.Display.GetCount())]
 	x, y = getMouseRestrictedToScreens(x, y, displays)
 	screenWidth, screenHeight, minPos = getTotalWidthAndHeightAndMinimumPosition(displays)
 	oldMouseObject = api.getMouseObject()
 
-	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
+	if not asked and config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
 		playAudioCoordinates(
 			x,
 			y,
@@ -251,6 +261,14 @@ def executeMouseMoveEvent(x, y):
 		mouseObject = mouseObject.parent
 	if not mouseObject:
 		return
+	if _askAgainTimer is not None:
+		_askAgainTimer.Stop()
+		_askAgainTimer = None
+	if asked < len(POINT_ASKED_AGAIN_MS) and getattr(mouseObject, "mayBeGuessAtPoint", False):
+		# Reported once the toolkit has had the time to put it right.
+		delay = POINT_ASKED_AGAIN_MS[asked] - (POINT_ASKED_AGAIN_MS[asked - 1] if asked else 0)
+		_askAgainTimer = core.callLater(delay, _askAgainAtRest, *movedTo, asked + 1)
+		return
 	if oldMouseObject == mouseObject:
 		mouseObject = oldMouseObject
 	else:
@@ -261,6 +279,16 @@ def executeMouseMoveEvent(x, y):
 		oldMouseObject = mouseObject
 	except:  # noqa: E722
 		log.error("api.notifyMouseMoved", exc_info=True)  # noqa: G201
+
+
+def _askAgainAtRest(x, y, asked):
+	"""Find the object under the pointer again when it is still at x, y, as it was when the object found
+	there may have been a guess."""
+	global _askAgainTimer
+	_askAgainTimer = None
+	if mouseMoved or curMousePos != (x, y) or not config.conf["mouse"]["enableMouseTracking"]:
+		return
+	executeMouseMoveEvent(x, y, asked)
 
 
 # Register internal mouse event

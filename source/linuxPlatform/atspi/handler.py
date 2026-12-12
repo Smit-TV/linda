@@ -47,6 +47,12 @@ UPPERMOST_CHILD_TOOLKITS = frozenset({"qt"})
 MAX_POINT_CHILDREN = 500
 #: Raw roles of the items the uppermost child at a point is not looked for in.
 _POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cell"})
+#: Raw roles of the containers that, unnamed, Chromium's answer for a point is looked past: YouTube's
+#: top bar is fixed inside a container below it, whose box does not hold it, and Chromium gave the page's
+#: section for the point of its logo or Search, and an icon's own unnamed section once the page answered.
+_POINT_CONTAINER_ROLES = frozenset({"section", "panel", "filler", "landmark", "grouping", "document web"})
+#: Nodes looked at, at most, in looking past such an answer.
+MAX_POINT_SEARCH = 400
 #: The events that say an object has the focus, the state change only with detail1 set.
 _FOCUS_EVENTS = frozenset({"object:state-changed:focused", LEGACY_FOCUS_EVENT})
 
@@ -1170,9 +1176,10 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		if uppermostFirst:
 			node = _uppermostDescendantAt(c, top, x, y)
 		try:
-			lookInside = c.toolkit(top).lower() not in (GECKO_TOOLKIT, CHROMIUM_TOOLKIT)
+			toolkit = c.toolkit(top).lower()
 		except NodeGone:
-			lookInside = False
+			toolkit = GECKO_TOOLKIT
+		lookInside = toolkit not in (GECKO_TOOLKIT, CHROMIUM_TOOLKIT)
 		for _ in range(64):
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
@@ -1186,8 +1193,86 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 			if deeper is None or deeper == node:
 				break
 			node = deeper
+		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
+			node = _controlPastContainer(c, top, node, x, y)
 		return node
 	return None
+
+
+def isBareContainer(node: Node) -> bool:
+	"""Whether node is a web document or an unnamed container, which Chromium may give for a point of a
+	control it does not hold."""
+	return _isBareContainer(client(), node)
+
+
+def _isBareContainer(c, node: Node) -> bool:
+	try:
+		role = c.role(node)
+		return role in _POINT_CONTAINER_ROLES and (role == "document web" or not c.name(node))
+	except NodeGone:
+		return False
+
+
+def _holds(c, node: Node, x: int, y: int) -> bool:
+	extents = c.extents(node)
+	return (
+		bool(extents)
+		and extents[0] <= x < extents[0] + extents[2]
+		and extents[1] <= y < extents[1] + extents[3]
+	)
+
+
+def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
+	"""What is at x, y where the browser answered with answer, an unnamed container: the nearest ancestor
+	that is no unnamed container when answer holds nothing, below the web document; otherwise, in the web
+	document answer is in, or in top when it is in none, the deepest shown node holding the point that is
+	no unnamed container, found through the uppermost children holding it first, the last in the
+	browser's order, and their siblings beneath where those hold nothing more. answer when there is
+	none."""
+	start = answer
+	try:
+		# An icon, as the one of YouTube's logo or its Guide button, is an unnamed section with nothing in
+		# it, and the control holding it is what is at the point.
+		bare = _isBareCover(c, answer)
+		for _ in range(64):
+			if start == top or c.role(start) == "document web":
+				break
+			if bare and start != answer and not _isBareContainer(c, start):
+				return start
+			parent = c.parent(start)
+			if parent is None:
+				start = top
+				break
+			start = parent
+	except NodeGone:
+		return answer
+	budget = [MAX_POINT_SEARCH]
+
+	def search(node: Node) -> Node | None:
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			return None
+		for child in reversed(children):
+			if budget[0] <= 0:
+				return None
+			budget[0] -= 1
+			try:
+				if not _holds(c, child, x, y) or "showing" not in c.states(child):
+					continue
+			except NodeGone:
+				continue
+			found = search(child)
+			if found is not None:
+				return found
+			try:
+				if not _isBareContainer(c, child) and not _isBareCover(c, child):
+					return child
+			except NodeGone:
+				continue
+		return None
+
+	return search(start) or answer
 
 
 def _shownGrandchildAt(c, node: Node, x: int, y: int) -> Node | None:
