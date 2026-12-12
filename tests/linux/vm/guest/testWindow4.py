@@ -10,10 +10,14 @@ the event's own time, "window" the window's title, "code" and "key" the evdev co
 "keyval", GDK's name for the key in the layout the compositor applies. A first record of kind
 "ready" says the window is active and its field focused.
 
+With GROUND_RECORD_POINTER=1 in its environment, a record of kind "pointer" says the pointer moved
+over the window, as testWindow.py writes it.
+
 GTK 4 hands a capture controller a key repeat as another press, as GDK 3 does.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -76,6 +80,19 @@ def build(record: Recorder, title: str, loop: GLib.MainLoop) -> Gtk.Window:
 	row.append(label)
 	row.append(entry)
 	window.set_child(row)
+
+	if os.environ.get("GROUND_RECORD_POINTER") == "1":
+
+		def onMotion(_controller: Gtk.EventControllerMotion, x: float, y: float) -> None:
+			widget = window.pick(x, y, Gtk.PickFlags.DEFAULT)
+			inEntry = widget is not None and (widget is entry or widget.is_ancestor(entry))
+			name = type(widget).__name__ if widget is not None else None
+			record("pointer", widget=name, inEntry=inEntry, x=x, y=y)
+
+		motion = Gtk.EventControllerMotion()
+		motion.connect("enter", onMotion)
+		motion.connect("motion", onMotion)
+		window.add_controller(motion)
 
 	def ready() -> bool:
 		record("ready")

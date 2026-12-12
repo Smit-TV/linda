@@ -9,12 +9,17 @@ uses, with "t" when GDK handed it over, "serverTime" the X server's time of the 
 "menu" for a menu's, and "keyval", GDK's name for the key. Records of kind "menu" say a menu was
 shown or hidden, and a first record of kind "ready" says the window is shown and its field focused.
 
+With GROUND_RECORD_POINTER=1 in its environment, a record of kind "pointer" says the pointer moved
+over the window: "widget", the class of the widget under it, "inEntry", whether that is the Name
+field, and "x" and "y", where in that widget's window.
+
 With grab, the window then takes the keyboard for itself, as a password prompt or a screen locker
 does, and a record of kind "grab" says with what status; every key then comes to it, whichever
 window has the focus, until it ends.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -37,11 +42,16 @@ def keyName(code: int) -> str:
 class Recorder:
 	def __init__(self, path: str) -> None:
 		self._file = open(path, "a", buffering=1)  # noqa: SIM115
+		self.pointer = os.environ.get("GROUND_RECORD_POINTER") == "1"
+		self.entry: Gtk.Entry | None = None
 
 	def __call__(self, kind: str, **fields: object) -> None:
 		self._file.write(json.dumps({"kind": kind, "received": time.monotonic(), **fields}) + "\n")
 
 	def onEvent(self, event: Gdk.Event, _data: object = None) -> None:
+		if self.pointer and event.type in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.ENTER_NOTIFY):
+			widget = Gtk.get_event_widget(event)
+			self("pointer", widget=type(widget).__name__, inEntry=widget is self.entry, x=event.x, y=event.y)
 		if event.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
 			code = event.hardware_keycode - X_KEYCODE_OFFSET
 			widget = Gtk.get_event_widget(event)
@@ -94,6 +104,7 @@ def build(record: Recorder, title: str, grab: bool = False) -> Gtk.Window:
 
 	row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 	entry = Gtk.Entry()
+	record.entry = entry
 	label = Gtk.Label.new_with_mnemonic("_Name")
 	label.set_mnemonic_widget(entry)
 	row.pack_start(label, False, False, 0)
