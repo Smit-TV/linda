@@ -23,8 +23,9 @@ import wx
 from baseObject import ScriptableObject
 from linuxPlatform import ownGui
 from linuxPlatform.atspi import client as atspiClient
+from locationHelper import RectLTWH
 from NVDAObjects import NVDAObject
-from NVDAObjects.AtSpi import TableCell, TableRowItem
+from NVDAObjects.AtSpi import TableCell, TableRowItem, WindowRect
 from NVDAObjects.behaviors import Dialog, EditableTextWithAutoSelectDetection
 from scriptHandler import script
 
@@ -296,6 +297,26 @@ class NvdaGtkWxTreeItem(NVDAObject):
 	def _isGone(self) -> bool:
 		return not self._tree or self._tree.IsBeingDeleted() or not self._item.IsOk()
 
+	def _get_location(self) -> RectLTWH | None:
+		"""The item's row as wx draws it, placed in the space the tree's own accessible panel is measured
+		in: in a Wayland session that of its window, the panel's window. None while the item is gone,
+		scrolled out of view, or the panel has no place."""
+		if self._isGone():
+			return None
+		treeLocation = self._treeObject.location
+		bounds = self._tree.GetBoundingRect(self._item)
+		if not treeLocation or not bounds:
+			return None
+		box = itemBox(
+			tuple(treeLocation),
+			tuple(self._tree.GetClientSize()),
+			tuple(self._tree.ClientToScreen(wx.Point(0, 0)) - self._tree.GetScreenPosition()),
+			tuple(bounds),
+		)
+		if isinstance(treeLocation, WindowRect):
+			return WindowRect.fromExtents(atspiClient.WindowExtents(box, self._treeObject.node))
+		return RectLTWH(*box)
+
 	def presentWxTreeChange(self, tree: wx.TreeCtrl, isStateChange: bool) -> None:
 		"""Called by linuxPlatform.ownGui when tree has changed while this is NVDA's focus."""
 		if tree is not self._tree or ownGui.focusedTree() is not tree:
@@ -309,6 +330,28 @@ class NvdaGtkWxTreeItem(NVDAObject):
 		else:
 			# Given again, the focus goes to the item now selected.
 			eventHandler.queueEvent("gainFocus", self._treeObject)
+
+
+def itemBox(
+	panel: tuple[int, int, int, int],
+	clientSize: tuple[int, int],
+	clientOrigin: tuple[int, int],
+	item: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+	"""Where a wx tree's item is in the space its accessible panel is measured in.
+
+	:param panel: The panel's x, y, width and height there: the tree's client area when as large as that,
+		otherwise its whole window, whose client area is then clientOrigin in from its corner.
+	:param clientSize: Its client area's width and height.
+	:param clientOrigin: Where its client area's corner is in the window.
+	:param item: The item's x, y, width and height in the client area, as GetBoundingRect gives them.
+	"""
+	left, top, width, height = panel
+	if (width, height) != tuple(clientSize):
+		left += clientOrigin[0]
+		top += clientOrigin[1]
+	itemX, itemY, itemWidth, itemHeight = item
+	return left + itemX, top + itemY, itemWidth, itemHeight
 
 
 def _shownWxDialog(title: str) -> wx.Dialog | None:
