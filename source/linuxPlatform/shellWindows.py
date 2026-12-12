@@ -45,6 +45,9 @@ AVAILABILITY_SECONDS = 5.0
 #: Pixels a top-level's size may differ from its frame's and still be taken as the same rectangle:
 #: toolkits round fractional scales differently.
 SIZE_SLACK = 2
+#: The toolkit GNOME Shell's own objects are of: its top bar, overview, quick settings and notifications.
+#: They are on Clutter's stage, the whole screen, so their positions are the screen's, in either space.
+SHELL_TOOLKIT = "clutter"
 #: The extension's interface version that sends the pointer's moves and the colour under it.
 WATCH_VERSION = 2
 #: Seconds between asks to have the pointer's moves while the extension does not answer, or is older.
@@ -409,7 +412,7 @@ def _extents(node) -> tuple[int, int, int, int] | None:
 
 def screenPoint(node, x: int, y: int) -> tuple[int, int]:
 	"""The place on the screen of x, y in the space AT-SPI gives node's positions in, which is its
-	top-level window's.
+	top-level window's, or the screen itself for GNOME Shell's own objects.
 
 	:raise LookupError: node is in no window GNOME Shell has.
 	:raise NotAvailable: the extension does not answer.
@@ -418,6 +421,8 @@ def screenPoint(node, x: int, y: int) -> tuple[int, int]:
 
 	c = _client()
 	try:
+		if c.toolkit(node) == SHELL_TOOLKIT:
+			return x, y
 		topLevel = c.topLevel(node)
 		if topLevel is None:
 			raise LookupError("the object is in no window")
