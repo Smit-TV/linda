@@ -481,7 +481,8 @@ pub const FEATURE_VIRTUAL_SEEN: u32 = 8;
 /// SET_CONTROLLER and CONTROLLER_INPUT: the helper watches game controllers without grabbing them
 /// and tells the client when a button is pressed or a stick or trigger crosses the dead zone.
 pub const FEATURE_CONTROLLER: u32 = 16;
-/// MOUSE: the client may send relative pointer events through the authorized virtual device.
+/// MOUSE: the client may send pointer events through the authorized virtual device: relative
+/// motion, wheels, buttons, and absolute positions on its ABS_X and ABS_Y.
 pub const FEATURE_MOUSE: u32 = 32;
 /// The features this helper grants.
 pub const FEATURES_KNOWN: u32 = FEATURE_WAIT
@@ -559,8 +560,8 @@ pub const LATE_PASS: u8 = 0x07;
 /// `<BBB`, with [`FEATURE_CONTROLLER`]: type, mode ([`CONTROLLER_OFF`], [`CONTROLLER_BUTTONS`] or
 /// [`CONTROLLER_BUTTONS_AND_STICKS`]), and stick dead zone in percent (0 to 95).
 pub const SET_CONTROLLER: u8 = 0x08;
-/// `<BHHI`, with [`FEATURE_MOUSE`]: event type, code and value. Only relative motion, wheel and
-/// mouse buttons are accepted; absolute coordinates are deliberately unsupported.
+/// `<BHHI`, with [`FEATURE_MOUSE`]: event type, code and value. Only relative motion, wheel, mouse
+/// buttons, and ABS_X and ABS_Y from 0 to [`crate::keys::POINTER_ABS_MAX`] are accepted.
 pub const MOUSE: u8 = 0x09;
 pub const CONTROLLER_OFF: u8 = 0;
 pub const CONTROLLER_BUTTONS: u8 = 1;
@@ -1114,12 +1115,14 @@ impl FromClient {
                 let mut r = Reader::new(m)?;
                 r.fixed("MOUSE", 9)?;
                 let (kind, code, value) = (r.u16(), r.u16(), r.u32() as i32);
-                if !matches!((kind, code), (2, 0 | 1 | 6 | 8) | (1, 272..=276))
+                let absolute = kind == 3 && matches!(code, 0 | 1);
+                if !(absolute || matches!((kind, code), (2, 0 | 1 | 6 | 8) | (1, 272..=276)))
                     || (kind == 1 && !matches!(value, 0 | 1))
-                    || value.unsigned_abs() > 32767
+                    || (absolute && !(0..=crate::keys::POINTER_ABS_MAX).contains(&value))
+                    || (!absolute && value.unsigned_abs() > 32767)
                 {
                     return Err(Malformed(
-                        "MOUSE event is outside the allowed relative pointer events".into(),
+                        "MOUSE event is outside the allowed pointer events".into(),
                     ));
                 }
                 Ok(FromClient::Mouse { kind, code, value })
@@ -1411,7 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_is_a_granted_relative_event_only() {
+    fn mouse_is_a_granted_pointer_event_only() {
         let m = [MOUSE, 2, 0, 0, 0, 244, 255, 255, 255];
         assert_eq!(
             FromClient::decode_granted(&m, FEATURE_MOUSE),
@@ -1422,11 +1425,27 @@ mod tests {
             })
         );
         assert!(FromClient::decode_granted(&m, FEATURE_WAIT).is_err());
+        for (code, value) in [(0u16, 0i32), (1, 65535)] {
+            let mut m = vec![MOUSE, 3, 0];
+            m.extend_from_slice(&code.to_le_bytes());
+            m.extend_from_slice(&value.to_le_bytes());
+            assert_eq!(
+                FromClient::decode_granted(&m, FEATURE_MOUSE),
+                Ok(FromClient::Mouse {
+                    kind: 3,
+                    code,
+                    value,
+                })
+            );
+        }
         for bad in [
-            [MOUSE, 3, 0, 0, 0, 1, 0, 0, 0],
+            [MOUSE, 4, 0, 0, 0, 1, 0, 0, 0],
             [MOUSE, 2, 53, 0, 0, 1, 0, 0, 0],
             [MOUSE, 1, 0x10, 1, 0, 2, 0, 0, 0],
             [MOUSE, 2, 0, 0, 0, 0, 0, 1, 0],
+            [MOUSE, 3, 0, 2, 0, 1, 0, 0, 0],
+            [MOUSE, 3, 0, 0, 0, 0, 0, 1, 0],
+            [MOUSE, 3, 0, 0, 0, 255, 255, 255, 255],
         ] {
             assert!(
                 FromClient::decode_granted(&bad, FEATURE_MOUSE).is_err(),

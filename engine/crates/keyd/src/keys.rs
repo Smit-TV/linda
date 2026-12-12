@@ -138,6 +138,13 @@ pub fn is_virtual_key(code: u16) -> bool {
 pub const CONSUMER_RELS: [u16; 2] = [REL_HWHEEL, REL_HWHEEL_HI_RES];
 pub const CONSUMER_ABS: [u16; 1] = [ABS_VOLUME];
 pub const CONSUMER_BUTTONS: [u16; 1] = [BTN_0];
+/// The virtual device's absolute pointer axes, through which a client with FEATURE_MOUSE places the
+/// pointer anywhere on the screen: ABS_X and ABS_Y, 0 to [`POINTER_ABS_MAX`], which a compositor
+/// maps onto the box around all its outputs, as it does a virtual machine's tablet. With BTN_LEFT
+/// and no BTN_TOUCH or tool, udev takes the device for a mouse with absolute axes (test_pointers in
+/// udev-builtin-input_id.c), and libinput sends their motion as absolute pointer motion.
+pub const POINTER_ABS: [u16; 2] = [ABS_X, ABS_Y];
+pub const POINTER_ABS_MAX: i32 = 65535;
 
 /// Whether an event of this type and code is one of the consumer controls above.
 pub fn is_consumer_control(kind: u16, code: u16) -> bool {

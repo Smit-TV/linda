@@ -61,6 +61,8 @@ FEATURE_TYPING, FEATURE_WAIT, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN, FEATURE_C
 	32,
 )
 CONTROLLER_OFF, CONTROLLER_BUTTONS, CONTROLLER_BUTTONS_AND_STICKS = 0, 1, 2
+#: The largest value of the helper's absolute pointer axes, ABS_X and ABS_Y, whose least is 0.
+POINTER_ABS_MAX = 65535
 CONTROLLER_KIND_BUTTON, CONTROLLER_KIND_AXIS = 1, 2
 #: The value of VERDICT that holds a press longer, with FEATURE_WAIT.
 VERDICT_WAIT = 2
@@ -355,12 +357,17 @@ def setController(mode: int, deadzone: int = 25) -> bytes:
 
 
 def mouseEvent(kind: int, code: int, value: int) -> bytes:
-	"""A relative pointer event through the helper's authorized uinput device."""
+	"""A pointer event through the helper's authorized uinput device: a button (EV_KEY), relative
+	motion or a wheel (EV_REL), or an absolute position on ABS_X or ABS_Y, 0 to POINTER_ABS_MAX, which
+	the compositor maps onto the box around all its outputs."""
 	if kind == 1 and code not in range(272, 277):
 		raise ValueError("unsupported pointer button")
 	if kind == 2 and code not in (0, 1, 6, 8):
 		raise ValueError("unsupported relative pointer axis")
-	if kind not in (1, 2) or (kind == 1 and value not in (0, 1)) or abs(value) > 32767:
+	if kind == 3:
+		if code not in (0, 1) or not 0 <= value <= POINTER_ABS_MAX:
+			raise ValueError("invalid absolute pointer position")
+	elif kind not in (1, 2) or (kind == 1 and value not in (0, 1)) or abs(value) > 32767:
 		raise ValueError("invalid pointer event")
 	return _MOUSE.pack(MOUSE, kind, code, value & 0xFFFFFFFF)
 

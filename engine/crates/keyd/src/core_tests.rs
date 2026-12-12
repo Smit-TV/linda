@@ -5849,6 +5849,28 @@ fn mouse_events_use_the_authorized_virtual_device_only_while_capture_is_requeste
 }
 
 #[test]
+fn absolute_pointer_positions_go_out_on_the_virtual_device() {
+    let mut t = T::new();
+    t.w.plug("AT Translated Set 2 keyboard");
+    t.admit_asking(CLIENT, FEATURE_MOUSE);
+    t.send(FromClient::Start);
+    t.pass(VIRTUAL_SETTLE);
+    for (code, value) in [(ABS_X, 32768), (ABS_Y, 65535)] {
+        t.send(FromClient::Mouse {
+            kind: EV_ABS,
+            code,
+            value,
+        });
+    }
+    assert_eq!(
+        t.w.frames(),
+        vec![vec![(EV_ABS, ABS_X, 32768)], vec![(EV_ABS, ABS_Y, 65535)]]
+    );
+    t.send(FromClient::Stop);
+    t.assert_let_go();
+}
+
+#[test]
 fn consumer_controls_read_after_a_press_wait_for_its_verdict_in_order() {
     let (mut t, k) = T::capturing_consumer();
     t.press(k, KEY_A);

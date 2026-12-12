@@ -182,12 +182,16 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		assert message[0] == getattr(client, name), name
 
 
-def test_mouseMessagesAreRelativeAndBounded(client: types.ModuleType):
+def test_mouseMessagesAreBoundedPointerEvents(client: types.ModuleType):
 	assert client.mouseEvent(2, 0, -12) == struct.pack("<BHHI", client.MOUSE, 2, 0, -12 & 0xFFFFFFFF)
 	assert client.mouseEvent(1, 0x110, 1) == struct.pack("<BHHI", client.MOUSE, 1, 0x110, 1)
-	for event in ((3, 0, 1), (2, 0x35, 1), (1, 0x110, 2), (2, 1, 32768)):
+	assert client.mouseEvent(3, 1, 65535) == struct.pack("<BHHI", client.MOUSE, 3, 1, 65535)
+	bad = ((4, 0, 1), (3, 2, 1), (3, 0, -1), (3, 0, 65536), (2, 0x35, 1), (1, 0x110, 2), (2, 1, 32768))
+	for event in bad:
 		with pytest.raises(ValueError):
 			client.mouseEvent(*event)
+	keys = (PROTOCOL.parent / "keys.rs").read_text()
+	assert re.search(rf"^pub const POINTER_ABS_MAX: i32 = {client.POINTER_ABS_MAX};$", keys, re.MULTILINE)
 
 
 def test_bothClientsNumberThingsAsTheHelperDoes(client: types.ModuleType, guest: types.ModuleType):

@@ -31,7 +31,8 @@ use crate::device::{
 use crate::keys::{
     self, ABS_VOLUME, Assessment, CONSUMER_ABS, CONSUMER_BUTTONS, CONSUMER_RELS, Description,
     EV_ABS, EV_KEY, EV_LED, EV_MAX, EV_REL, EV_REP, EV_SYN, KEY_CNT, KEY_MAX, KeySet, LEDS,
-    SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis, is_virtual_key, rescale_volume,
+    POINTER_ABS, POINTER_ABS_MAX, SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis,
+    is_virtual_key, rescale_volume,
 };
 
 const DEV_INPUT: &str = "/dev/input";
@@ -618,8 +619,11 @@ impl Devices for Evdev {
         for (op, code) in virtual_bits() {
             ioctl_value(fd, op, code.into())?;
         }
-        for code in CONSUMER_ABS {
-            let setup = virtual_axis(code);
+        for setup in CONSUMER_ABS
+            .into_iter()
+            .map(virtual_axis)
+            .chain(POINTER_ABS.into_iter().map(pointer_axis))
+        {
             // SAFETY: the request reads one uinput_abs_setup, which this is.
             if unsafe {
                 libc::ioctl(
@@ -760,6 +764,16 @@ fn virtual_axis(code: u16) -> libc::uinput_abs_setup {
     let mut setup: libc::uinput_abs_setup = unsafe { std::mem::zeroed() };
     setup.code = code;
     setup.absinfo.maximum = VOLUME_MAX;
+    setup
+}
+
+/// The virtual device's absolute pointer axis `code`, 0 to POINTER_ABS_MAX (see
+/// [`keys::POINTER_ABS`]).
+fn pointer_axis(code: u16) -> libc::uinput_abs_setup {
+    // SAFETY: uinput_abs_setup is plain data, for which zero is a valid value.
+    let mut setup: libc::uinput_abs_setup = unsafe { std::mem::zeroed() };
+    setup.code = code;
+    setup.absinfo.maximum = POINTER_ABS_MAX;
     setup
 }
 
@@ -1161,6 +1175,14 @@ mod tests {
             (ABS_VOLUME, 0, VOLUME_MAX)
         );
         assert_eq!(CONSUMER_ABS, [ABS_VOLUME]);
+        for code in POINTER_ABS {
+            let axis = pointer_axis(code);
+            assert_eq!(
+                (axis.code, axis.absinfo.minimum, axis.absinfo.maximum),
+                (code, 0, POINTER_ABS_MAX)
+            );
+        }
+        assert_eq!(POINTER_ABS, [keys::ABS_X, keys::ABS_Y]);
     }
 
     #[test]
