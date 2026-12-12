@@ -254,7 +254,8 @@ def restartUnsafely():
 	)
 	options = []
 	if NVDAState.isRunningAsSource():
-		options.extend(("-I", "-B", os.path.abspath(sys.argv[0])))
+		# linuxPlatform.singleInstance.startNewInstance carries this interpreter's own options, -I and -B.
+		options.append(os.path.abspath(sys.argv[0]))
 	_startNewInstance(
 		NewNVDAInstance(
 			sys.executable,
@@ -277,7 +278,8 @@ def restart(disableAddons=False, debugLogging=False):
 	)
 	options = []
 	if NVDAState.isRunningAsSource():
-		options.extend(("-I", "-B", os.path.abspath(sys.argv[0])))
+		# linuxPlatform.singleInstance.startNewInstance carries this interpreter's own options, -I and -B.
+		options.append(os.path.abspath(sys.argv[0]))
 	if disableAddons:
 		options.append("--disable-addons")
 	if debugLogging:
