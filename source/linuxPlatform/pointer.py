@@ -487,6 +487,13 @@ def objectAtScreenPoint(x: int, y: int):
 	return obj, windowX, windowY
 
 
+def _location(obj):
+	try:
+		return obj.location
+	except Exception:  # noqa: BLE001
+		return None
+
+
 def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
 	"""The place on the screen of x, y in obj's space: in a Wayland session that of the window obj is in,
 	found through Linda's GNOME Shell extension, and on X the screen's own.
@@ -500,6 +507,10 @@ def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
 	# A browse mode document's positions are those of the document it renders.
 	obj = getattr(obj, "rootNVDAObject", obj)
 	node = getattr(obj, "node", None)
+	if node is None:
+		# An object made from what its toolkit knows, such as an item of NVDA's own wx trees, is measured
+		# in the window of an AT-SPI object it gives its place in.
+		node = getattr(_location(obj), "window", None)
 	if node is None:
 		# Not an AT-SPI object, such as a Wine program's under Xwayland: its place is the screen's.
 		return x, y
