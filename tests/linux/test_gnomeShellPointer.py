@@ -89,7 +89,9 @@ class Extension:
 	def _method(self, connection, sender, path, interface, method, params, invocation):
 		self.calls.append(method)
 		if method == "WatchPointer":
-			self.watchers.append(sender)
+			# As the extension does, a watcher asking again is one watcher.
+			if sender not in self.watchers:
+				self.watchers.append(sender)
 			invocation.return_value(None)
 		elif method == "UnwatchPointer":
 			self.watchers.remove(sender)
@@ -101,6 +103,16 @@ class Extension:
 
 	def _property(self, connection, sender, path, interface, name):
 		return GLib.Variant("u", self.version)
+
+	def enableAnew(self, sayReady):
+		"""What GNOME Shell does to the extension as the screen is locked and unlocked: enabled anew, it
+		knows of no watcher, and from version 3 says it is Ready."""
+		self.watchers.clear()
+		if sayReady:
+			self.connection.emit_signal(
+				None, shellWindows.OBJECT_PATH, shellWindows.INTERFACE, "Ready", None
+			)
+			self.connection.flush_sync(None)
 
 	def move(self, x, y):
 		for watcher in self.watchers:
@@ -163,8 +175,57 @@ def test_trackingFollowsTheMovesTheExtensionSendsOnceItHasThemAndStopsThemOnLeav
 	assert value["delivered"]
 	message = value["message"]
 	assert value["moves"] == [[message, 100, 200, False], [message, 300, 400, True]]
-	assert value["calls"] == ["WatchPointer", "UnwatchPointer"]
+	# Asked again every second here, and let go of once.
+	assert value["calls"][0] == "WatchPointer"
+	assert value["calls"][-1] == "UnwatchPointer"
+	assert set(value["calls"]) == {"WatchPointer", "UnwatchPointer"}
 	assert value["watchersLeft"] == []
+
+
+@pytest.mark.rigSession("x11")
+def test_trackingFollowsTheMovesAgainOnceTheScreenIsUnlocked(tmp_path: Path):
+	"""GNOME Shell disables its extensions while the screen is locked and enables them anew as it is
+	unlocked, and the extension then knows of no watcher: audio coordinates and the object under the mouse
+	were silent after Super+L. Linda asks again as the extension says it is Ready, and an extension that
+	never says so is asked again within WATCH_RETRY_SECONDS."""
+	value = run(
+		tmp_path,
+		"""
+		from linuxPlatform import pointer
+
+		shellWindows.WATCH_RETRY_SECONDS = 30
+		extension = Extension(version=3)
+		delivered = []
+		watcher = pointer.ShellWatcher(lambda *event: delivered.append(event[1:3]))
+		watcher.start()
+		result = {"watched": until(lambda: extension.watchers)}
+		extension.enableAnew(sayReady=True)
+		# Well within the 30 seconds between asks: it is the Ready that is heard.
+		result["readyHeard"] = until(lambda: extension.watchers, seconds=3)
+		extension.move(10, 20)
+		result["movedAfterReady"] = until(lambda: (10, 20) in delivered)
+		watcher.stop()
+
+		shellWindows.WATCH_RETRY_SECONDS = 1
+		extension.version = 2
+		delivered.clear()
+		watcher = pointer.ShellWatcher(lambda *event: delivered.append(event[1:3]))
+		watcher.start()
+		until(lambda: extension.watchers)
+		extension.enableAnew(sayReady=False)
+		result["askedAgain"] = until(lambda: extension.watchers, seconds=5)
+		extension.move(30, 40)
+		result["movedAfterAsking"] = until(lambda: (30, 40) in delivered)
+		watcher.stop()
+		""",
+	)
+	assert value == {
+		"watched": True,
+		"readyHeard": True,
+		"movedAfterReady": True,
+		"askedAgain": True,
+		"movedAfterAsking": True,
+	}
 
 
 @pytest.mark.rigSession("x11")
