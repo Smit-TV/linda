@@ -13,6 +13,9 @@ pointer's place, both in the desktop's logical pixels, which are those the absol
 moves is mapped onto. Without the extension, or outside GNOME, nothing here answers and the commands
 that need it say why.
 
+From version 2 of its interface the extension also sends the pointer's moves to Linda alone once it has
+asked (PointerWatch), which mouse tracking follows.
+
 A window's place in AT-SPI's space for it is found from its top-level accessible's own extents there,
 which match one of the rectangles GNOME Shell gives (spaceOrigin). Measured under GNOME Shell 51 by
 clicking a check box at the place found: GTK 4 and Firefox measure from the window as it is seen, its
@@ -21,7 +24,9 @@ top-level is the size of its buffer and its document that of its frame, which ag
 """
 
 import dataclasses
+import threading
 import time
+from collections.abc import Callable
 
 from logHandler import log
 
@@ -42,6 +47,15 @@ SIZE_SLACK = 2
 #: The toolkit GNOME Shell's own objects are of: its top bar, overview, quick settings and notifications.
 #: They are on Clutter's stage, the whole screen, so their positions are the screen's, in either space.
 SHELL_TOOLKIT = "clutter"
+#: The extension's interface version that sends the pointer's moves.
+WATCH_VERSION = 2
+#: Seconds between asks to have the pointer's moves while the extension does not answer, or is older.
+WATCH_RETRY_SECONDS = 5
+#: Seconds stopping waits for the thread the moves are heard on.
+WATCH_STOP_SECONDS = 2.0
+#: The message bus, whose NameOwnerChanged says when GNOME Shell's name changes hands.
+DBUS_NAME = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
 #: Meta.WindowType of a program's main windows: normal, dialog, modal dialog and utility. Its menus and
 #: tooltips are windows of their own to GNOME Shell too.
 _MAIN_WINDOW_TYPES = frozenset({0, 3, 4, 7})
@@ -163,6 +177,143 @@ def pointer() -> tuple[int, int]:
 	"""Where the pointer is on the screen."""
 	x, y = _call("GetPointer", "(ii)")
 	return x, y
+
+
+class PointerWatch:
+	"""Hears the pointer's moves from the extension, on a thread of its own, and hands each place to
+	onMove there.
+
+	While the extension does not answer, or is one without the moves, it is asked again every
+	WATCH_RETRY_SECONDS, so that one enabled after Linda started is found; when GNOME Shell's name changes
+	hands, as GNOME Shell restarting, at once. The extension stops sending when Linda leaves the bus.
+	"""
+
+	def __init__(self, onMove: Callable[[int, int], object]) -> None:
+		from gi.repository import GLib
+
+		self._onMove = onMove
+		self._context = GLib.MainContext.new()
+		self._loop = GLib.MainLoop.new(self._context, False)
+		self._thread = threading.Thread(target=self._run, name="lindaShellPointer", daemon=True)
+		self._retry = None
+		self.watching = False
+		#: Whether the extension was last found without the moves, which is said once.
+		self._toldMissing = False
+
+	def start(self) -> None:
+		self._thread.start()
+
+	def stop(self) -> None:
+		from gi.repository import GLib
+
+		if not self._thread.is_alive():
+			return
+		source = GLib.idle_source_new()
+		source.set_callback(lambda *args: self._loop.quit() or GLib.SOURCE_REMOVE)
+		source.attach(self._context)
+		self._thread.join(WATCH_STOP_SECONDS)
+
+	def _run(self) -> None:
+		from gi.repository import Gio
+
+		self._context.push_thread_default()
+		subscriptions = []
+		bus = None
+		try:
+			bus = _bus()
+			subscriptions.append(
+				bus.signal_subscribe(
+					BUS_NAME,
+					INTERFACE,
+					"PointerMoved",
+					OBJECT_PATH,
+					None,
+					Gio.DBusSignalFlags.NONE,
+					self._onMoved,
+				)
+			)
+			subscriptions.append(
+				bus.signal_subscribe(
+					DBUS_NAME,
+					DBUS_NAME,
+					"NameOwnerChanged",
+					DBUS_PATH,
+					BUS_NAME,
+					Gio.DBusSignalFlags.NONE,
+					self._onOwnerChanged,
+				)
+			)
+			self._watch()
+			self._loop.run()
+		except Exception:
+			log.exception("The mouse stopped being followed through Linda's GNOME Shell extension")
+		finally:
+			self._cancelRetry()
+			if self.watching:
+				try:
+					_call("UnwatchPointer", "()")
+				except NotAvailable:
+					pass
+				self.watching = False
+			for subscription in subscriptions:
+				bus.signal_unsubscribe(subscription)
+			self._context.pop_thread_default()
+
+	def _watch(self) -> None:
+		from gi.repository import GLib
+
+		self._cancelRetry()
+		try:
+			(version,) = _call(
+				"Get", "(v)", GLib.Variant("(ss)", (INTERFACE, "Version")), PROPERTIES_INTERFACE
+			)
+			if version < WATCH_VERSION:
+				raise NotAvailable(f"the extension is version {version}, which sends no moves")
+			_call("WatchPointer", "()")
+		except NotAvailable as e:
+			self.watching = False
+			if not self._toldMissing:
+				self._toldMissing = True
+				log.info(f"Mouse tracking waits for Linda's GNOME Shell extension, version 2 or later: {e}")
+			self._scheduleRetry()
+			return
+		self.watching = True
+		self._toldMissing = False
+		log.info("The mouse is followed through Linda's GNOME Shell extension")
+
+	def _scheduleRetry(self) -> None:
+		from gi.repository import GLib
+
+		self._retry = GLib.timeout_source_new_seconds(WATCH_RETRY_SECONDS)
+		self._retry.set_callback(self._onRetry)
+		self._retry.attach(self._context)
+
+	def _onRetry(self, *args) -> bool:
+		self._retry = None
+		self._watch()
+		return False
+
+	def _cancelRetry(self) -> None:
+		if self._retry is not None:
+			self._retry.destroy()
+			self._retry = None
+
+	def _onOwnerChanged(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+		_name, _old, new = parameters.unpack()
+		self.watching = False
+		forget()
+		if new:
+			self._watch()
+		else:
+			self._cancelRetry()
+			self._scheduleRetry()
+
+	def _onMoved(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+		x, y = parameters.unpack()
+		try:
+			self._onMove(x, y)
+		except Exception:
+			log.exception("Handing the pointer's move to NVDA")
 
 
 def matchWindow(

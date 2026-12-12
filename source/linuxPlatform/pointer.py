@@ -434,23 +434,21 @@ def refreshMouseObject() -> None:
 
 
 def _refreshMouseObjectFromShell() -> None:
-	"""refreshMouseObject in a Wayland session: the pointer's place and the window under it, from Linda's
-	GNOME Shell extension, and the object at that point in the window, from AT-SPI."""
+	"""refreshMouseObject in a Wayland session: the pointer's place from Linda's GNOME Shell extension, and
+	the object there (objectAtScreenPoint)."""
 	import api
 	import platformFeatures
 	import ui
 	from logHandler import log
 
 	from linuxPlatform import shellWindows
-	from linuxPlatform.atspi import handler
 
 	feature = platformFeatures.Feature.POINTER_PLACE
 	if not platformFeatures.isAvailableNow(feature):
 		ui.message(platformFeatures.unavailableMessage(feature))
 		return
 	try:
-		x, y = shellWindows.pointer()
-		found = shellWindows.windowPoint(x, y)
+		found = objectAtScreenPoint(*shellWindows.pointer())
 	except shellWindows.NotAvailable:
 		shellWindows.forget()
 		ui.message(platformFeatures.unavailableMessage(feature))
@@ -459,17 +457,34 @@ def _refreshMouseObjectFromShell() -> None:
 	except Exception:  # noqa: BLE001
 		log.debugWarning("Finding the window under the pointer", exc_info=True)
 		return
+	if found is not None:
+		api.setMouseObject(found[0])
+
+
+def objectAtScreenPoint(x: int, y: int):
+	"""In a Wayland session, the object at x, y on the screen, as (object, x, y) with the point in the
+	space AT-SPI gives the object's positions in, which is its window's; None when no window AT-SPI has
+	is there. The window under the point is found through Linda's GNOME Shell extension, and the object
+	in it from AT-SPI; one transparent to the mouse gives way to its nearest ancestor that is not.
+
+	:raise shellWindows.NotAvailable: the extension does not answer.
+	"""
+	from linuxPlatform import shellWindows
+	from linuxPlatform.atspi import handler
+
+	found = shellWindows.windowPoint(x, y)
 	if found is None:
-		return
+		return None
 	topLevel, windowX, windowY = found
 	node = handler._hitTest([topLevel], None, windowX, windowY)
 	if node is None:
-		return
+		return None
 	obj = handler.getObject(node)
 	while obj and obj.beTransparentToMouse:
 		obj = obj.parent
-	if obj:
-		api.setMouseObject(obj)
+	if not obj:
+		return None
+	return obj, windowX, windowY
 
 
 def _location(obj):
@@ -656,7 +671,31 @@ class Watcher:
 			log.exception("Handing a mouse event to NVDA")
 
 
-_watcher: Watcher | None = None
+class ShellWatcher:
+	"""Follows the pointer in a GNOME Wayland session, through the moves Linda's GNOME Shell extension
+	sends (shellWindows.PointerWatch), and hands each to deliver as Watcher does on the X display.
+
+	A move to where NVDA last put the pointer through linda-keyd is NVDA's own. No program but GNOME Shell
+	hears the buttons there, so presses and releases are not handed on.
+	"""
+
+	def __init__(self, deliver: Callable[[int, int, int, bool], object]) -> None:
+		from linuxPlatform import shellWindows
+
+		self._deliver = deliver
+		self._watch = shellWindows.PointerWatch(self._moved)
+
+	def start(self) -> None:
+		self._watch.start()
+
+	def stop(self) -> None:
+		self._watch.stop()
+
+	def _moved(self, x: int, y: int) -> None:
+		self._deliver(WM_MOUSEMOVE, x, y, _helperAt == (x, y))
+
+
+_watcher: Watcher | ShellWatcher | None = None
 
 
 def startWatching() -> None:
@@ -667,14 +706,21 @@ def startWatching() -> None:
 	from linuxPlatform import inputHook, keys
 
 	# With the keyboard left alone the pointer is too: NVDA is then at rest, touching no device.
-	if _watcher is not None or not isAvailable() or not keys.isEnabled():
+	if _watcher is not None or not keys.isEnabled():
 		return
-
-	watcher = Watcher(inputHook.deliverMouse)
+	if displayServer.isWayland():
+		# Only GNOME Shell knows where the pointer is, and tells through Linda's extension.
+		if displayServer.compositor() != "gnome":
+			return
+		watcher = ShellWatcher(inputHook.deliverMouse)
+	elif isAvailable():
+		watcher = Watcher(inputHook.deliverMouse)
+	else:
+		return
 	try:
 		watcher.start()
 	except Exception:
-		log.warning("NVDA cannot follow the mouse on the X display", exc_info=True)
+		log.warning("NVDA cannot follow the mouse", exc_info=True)
 		return
 	_watcher = watcher
 

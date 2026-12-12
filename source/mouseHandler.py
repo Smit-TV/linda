@@ -11,6 +11,7 @@ import tones
 import winUser
 import queueHandler
 import api
+from linuxPlatform import displayServer as _linuxDisplayServer
 from linuxPlatform import pointer as _linuxPointer
 from linuxPlatform import screenBitmap as _linuxScreenBitmap
 import speech
@@ -219,7 +220,6 @@ def executeMouseMoveEvent(x, y):
 	x, y = getMouseRestrictedToScreens(x, y, displays)
 	screenWidth, screenHeight, minPos = getTotalWidthAndHeightAndMinimumPosition(displays)
 	oldMouseObject = api.getMouseObject()
-	mouseObject = desktopObject.objectFromPoint(x, y)
 
 	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
 		playAudioCoordinates(
@@ -232,6 +232,21 @@ def executeMouseMoveEvent(x, y):
 			config.conf["mouse"]["audioCoordinates_blurFactor"],
 		)
 
+	# The point an object is told the mouse moved to is in the space it gives its positions in: in a
+	# Wayland session its window's.
+	eventX, eventY = x, y
+	if _linuxDisplayServer.isWayland():
+		try:
+			found = _linuxPointer.objectAtScreenPoint(x, y)
+		# The extension went, or the application under the pointer failed: the mouse object stays.
+		except Exception:  # noqa: BLE001
+			log.debugWarning(f"Finding the object at {x}, {y}", exc_info=True)
+			return
+		if found is None:
+			return
+		mouseObject, eventX, eventY = found
+	else:
+		mouseObject = desktopObject.objectFromPoint(x, y)
 	while mouseObject and mouseObject.beTransparentToMouse:
 		mouseObject = mouseObject.parent
 	if not mouseObject:
@@ -242,7 +257,7 @@ def executeMouseMoveEvent(x, y):
 		if not api.setMouseObject(mouseObject):
 			return
 	try:
-		eventHandler.executeEvent("mouseMove", mouseObject, x=x, y=y)
+		eventHandler.executeEvent("mouseMove", mouseObject, x=eventX, y=eventY)
 		oldMouseObject = mouseObject
 	except:  # noqa: E722
 		log.error("api.notifyMouseMoved", exc_info=True)  # noqa: G201
