@@ -37,6 +37,16 @@ LEGACY_FOCUS_TOOLKITS = frozenset({"gtk", "gail"})
 GECKO_TOOLKIT = "gecko"
 #: Chromium's and Electron's ToolkitName in lower case.
 CHROMIUM_TOOLKIT = "chromium"
+#: The toolkits, by their ToolkitName in lower case, whose own answer for the child at a point is the
+#: first child holding it, not the uppermost: Telegram's Qt gave a message of the chat beneath its dialog
+#: for the point of the dialog's Cancel button, the chat and the layer the dialog is in being siblings
+#: of one size. In those the uppermost shown child holding the point, which a toolkit lists last, is
+#: taken while there is one, and the toolkit is asked from there.
+UPPERMOST_CHILD_TOOLKITS = frozenset({"qt"})
+#: Children of a node looked through for a point, at most.
+MAX_POINT_CHILDREN = 500
+#: Raw roles of the items the uppermost child at a point is not looked for in.
+_POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cell"})
 #: The events that say an object has the focus, the state change only with detail1 set.
 _FOCUS_EVENTS = frozenset({"object:state-changed:focused", LEGACY_FOCUS_EVENT})
 
@@ -1146,6 +1156,12 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		):
 			continue
 		node = top
+		try:
+			uppermostFirst = c.toolkit(top).lower() in UPPERMOST_CHILD_TOOLKITS
+		except NodeGone:
+			uppermostFirst = False
+		if uppermostFirst:
+			node = _uppermostDescendantAt(c, top, x, y)
 		for _ in range(64):
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
@@ -1156,6 +1172,40 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 			node = deeper
 		return node
 	return None
+
+
+def _uppermostDescendantAt(c, node: Node, x: int, y: int) -> Node:
+	"""The deepest node below node reached through the uppermost shown child holding x, y at each step,
+	which is the last such child in the toolkit's order; node itself when none of its children holds it.
+
+	It stops at an item: Telegram gives each cell of a message or chat the whole item's extents, and
+	the toolkit knows which of an item's parts is at a point."""
+	for _ in range(64):
+		try:
+			if c.role(node) in _POINT_ITEM_ROLES:
+				return node
+		except NodeGone:
+			return node
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			return node
+		for child in reversed(children):
+			try:
+				extents = c.extents(child)
+				if not extents or not (
+					extents[0] <= x < extents[0] + extents[2] and extents[1] <= y < extents[1] + extents[3]
+				):
+					continue
+				if "showing" not in c.states(child):
+					continue
+			except NodeGone:
+				continue
+			node = child
+			break
+		else:
+			return node
+	return node
 
 
 def _safeChildren(node: Node) -> list[Node]:
