@@ -159,6 +159,9 @@ def test_aPointInAWindowGoesToTheScreenAndBackThroughTheExtension(tmp_path: Path
 
 
 		class Client:
+			def toolkit(self, node):
+				return "clutter" if node.name == "top bar" else "gtk"
+
 			def topLevel(self, node):
 				return top
 
@@ -194,9 +197,12 @@ def test_aPointInAWindowGoesToTheScreenAndBackThroughTheExtension(tmp_path: Path
 			shellWindows.screenPoint(button, 1, 1)
 		except LookupError as e:
 			result["noWindow"] = str(e)
+		# GNOME Shell's own objects have no window of GNOME Shell's: the stage is the screen.
+		result["shell"] = list(shellWindows.screenPoint(Node("top bar"), 900, 14))
 		""",
 		WAYLAND,
 	)
+	assert value["shell"] == [900, 14]
 	assert value["screen"] == [715, 537]
 	assert value["window"] == ["Calib gtk3", 351, 250]
 	assert value["outside"] is None
@@ -254,6 +260,9 @@ def test_theMouseCommandsMoveThePointerThroughLindaKeydOnlyWithTheExtension(tmp_
 
 
 		class Client:
+			def toolkit(self, node):
+				return "gtk"
+
 			def topLevel(self, node):
 				return node
 
