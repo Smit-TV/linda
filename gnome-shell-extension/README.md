@@ -4,7 +4,8 @@ In a Wayland session no program but GNOME Shell knows where the windows are on t
 mouse pointer is, and AT-SPI gives each object's place in its own window only. This extension answers
 both for Linda on the session bus, so that on GNOME Linda can move the mouse to the navigator object
 (NVDA+numpad slash, or NVDA+Shift+M on the laptop layout) and the navigator object to the mouse
-(NVDA+numpad star, or NVDA+Shift+N).
+(NVDA+numpad star, or NVDA+Shift+N), follow the mouse as it moves (mouse tracking), and sound audio
+coordinates with the brightness under the pointer.
 
 It only answers questions: it does not move the pointer, which Linda does through linda-keyd, and does not
 read what is typed. It runs in the user's session only, not on the lock screen.
@@ -30,6 +31,11 @@ On the bus name `org.gnome.Shell`, object `/org/gnome/Shell/Extensions/Linda`, i
   it is seen), `buffer` (the whole surface, shadows included) and `client` (without the window manager's
   decorations), as `(x, y, width, height)` in the desktop's logical pixels.
 * `GetPointer() -> (i, i)`: where the pointer is.
-* `Version` (`u`): the interface's version, now 1.
+* `WatchPointer()`, `UnwatchPointer()`: start and stop the signal `PointerMoved(i x, i y)`, sent to the
+  caller alone each time the pointer moves, at most every 50 ms and always the last place, until it
+  unwatches or leaves the bus.
+* `GetPointerColor() -> (i x, i y, y red, y green, y blue)`: where the pointer is, and the colour of the
+  pixel under it. Only that pixel, so that no program can read the screen through the extension.
+* `Version` (`u`): the interface's version, now 2.
 
 Linda's side is `source/linuxPlatform/shellWindows.py`.
