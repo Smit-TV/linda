@@ -1,11 +1,12 @@
 """The Linux side of screenBitmap.ScreenBitmap, whose capture goes through GDI: the screen's pixels as
-the X server gives them."""
+the X server gives them; and the pixel under the pointer alone, which audio coordinates sound as
+brightness, in a GNOME Wayland session as Linda's GNOME Shell extension gives it."""
 
 import ctypes
 import threading
 from dataclasses import dataclass
 
-from linuxPlatform import NoLinuxImplementation
+from linuxPlatform import NoLinuxImplementation, displayServer
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,28 @@ def _scale(data: bytearray, width: int, height: int, newWidth: int, newHeight: i
 	for channel in range(3):
 		scaled[2 - channel :: 4] = rgb[channel::3]
 	return scaled
+
+
+def pointerPixel() -> RGBQuad:
+	"""The pixel under the pointer, which audio coordinates sound as brightness where no area of the screen
+	can be read: in a Wayland session only GNOME Shell may read the screen, and Linda's extension gives
+	that one pixel and no other, so the blur factor counts for nothing there.
+
+	:raise NoLinuxImplementation: outside a Wayland session, which reads an area through
+		ScreenBitmap.captureImage, or the extension does not answer.
+	"""
+	if not displayServer.isWayland():
+		raise NoLinuxImplementation("the pixel under the pointer", "this is not a Wayland session")
+	from linuxPlatform import shellWindows
+
+	try:
+		_x, _y, (red, green, blue) = shellWindows.pointerColor()
+	except shellWindows.NotAvailable as e:
+		raise NoLinuxImplementation(
+			"the pixel under the pointer",
+			f"Linda's GNOME Shell extension, version 2 or later, does not answer: {e}",
+		) from None
+	return RGBQuad(blue, green, red)
 
 
 def rgbPixelBrightness(p: RGBQuad) -> int:

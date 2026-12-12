@@ -14,7 +14,8 @@ moves is mapped onto. Without the extension, or outside GNOME, nothing here answ
 that need it say why.
 
 From version 2 of its interface the extension also sends the pointer's moves to Linda alone once it has
-asked (PointerWatch), which mouse tracking follows.
+asked (PointerWatch), which mouse tracking follows, and gives the colour of the pixel under the pointer
+(pointerColor), which audio coordinates sound as brightness.
 
 A window's place in AT-SPI's space for it is found from its top-level accessible's own extents there,
 which match one of the rectangles GNOME Shell gives (spaceOrigin). Measured under GNOME Shell 51 by
@@ -54,7 +55,7 @@ _WINDOW_GROUP_NAMES = frozenset({"Window group", "Wayland window", "Wayland surf
 MAX_SHELL_CHILDREN = 1000
 #: Objects with no size, one in another, looked into for a point, at most.
 MAX_SIZELESS_DEPTH = 4
-#: The extension's interface version that sends the pointer's moves.
+#: The extension's interface version that sends the pointer's moves and the colour under it.
 WATCH_VERSION = 2
 #: Seconds between asks to have the pointer's moves, which an extension enabled anew needs.
 WATCH_RETRY_SECONDS = 5
@@ -184,6 +185,15 @@ def pointer() -> tuple[int, int]:
 	"""Where the pointer is on the screen."""
 	x, y = _call("GetPointer", "(ii)")
 	return x, y
+
+
+def pointerColor() -> tuple[int, int, tuple[int, int, int]]:
+	"""Where the pointer is on the screen, and the red, green and blue of the pixel under it.
+
+	:raise NotAvailable: the extension does not answer, or is one older than WATCH_VERSION.
+	"""
+	x, y, red, green, blue = _call("GetPointerColor", "(iiyyy)")
+	return x, y, (red, green, blue)
 
 
 class PointerWatch:
