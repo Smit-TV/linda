@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inline boxes</title>
+<style>
+body { margin: 0 }
+x-block { display: block }
+.icon { display: inline-flex; width: 24px; height: 24px; background: #c00 }
+#bar { position: fixed; left: 0; top: 0; right: 0; height: 56px; background: #fff }
+#bar > * { position: absolute; top: 8px; height: 40px }
+</style></head>
+<body>
+<!-- As YouTube's page has them: the top bar is fixed inside a container below it, whose box does not hold
+it, and the page's content is a container as large as the page; its controls' icons are unnamed
+sections. Chromium's first answer for a point of the bar is the content, and its answer from the page for
+an icon is the icon. -->
+<x-block id="app">
+<x-block id="content" style="padding-top: 56px; min-height: 1500px">
+<x-block id="below" style="min-height: 1400px">
+<x-block id="bar">
+<button aria-label="Guide" style="left: 16px; width: 40px"><span class="icon"><svg width="24" height="24" aria-hidden="true"><rect width="24" height="24"/></svg></span></button>
+<a href="#home" aria-label="Home page" style="left: 80px; width: 120px"><span class="icon" style="width: 120px"><svg width="120" height="24" aria-hidden="true"><rect width="120" height="24"/></svg></span></a>
+<input aria-label="Search" style="left: 260px; width: 300px">
+<button style="left: 580px; width: 160px">Skip to main content</button>
+</x-block>
+<p>The page's content.</p>
+</x-block>
+</x-block>
+</x-block>
+<script>
+// As YouTube's scripts keep it, the page is busy as the pointer moves: what Chromium asks the page about
+// the point is answered late.
+document.addEventListener("mousemove", () => {
+	const end = performance.now() + 200;
+	while (performance.now() < end) {}
+});
+</script>
+</body></html>
