@@ -31,8 +31,10 @@ use crate::device::{
 use crate::keys::{
     self, ABS_VOLUME, Assessment, CONSUMER_ABS, CONSUMER_BUTTONS, CONSUMER_RELS, Description,
     EV_ABS, EV_KEY, EV_LED, EV_MAX, EV_REL, EV_REP, EV_SYN, KEY_CNT, KEY_MAX, KeySet, LEDS,
-    SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis, is_virtual_key, rescale_volume,
+    POINTER_ABS, POINTER_BUTTONS, SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis,
+    is_virtual_key, rescale_volume,
 };
+use crate::protocol::POINTER_MAX;
 
 const DEV_INPUT: &str = "/dev/input";
 const UINPUT: &str = "/dev/uinput";
@@ -618,7 +620,7 @@ impl Devices for Evdev {
         for (op, code) in virtual_bits() {
             ioctl_value(fd, op, code.into())?;
         }
-        for code in CONSUMER_ABS {
+        for code in CONSUMER_ABS.into_iter().chain(POINTER_ABS) {
             let setup = virtual_axis(code);
             // SAFETY: the request reads one uinput_abs_setup, which this is.
             if unsafe {
@@ -727,6 +729,7 @@ fn virtual_bits() -> Vec<(Opcode, u16)> {
         (1..=KEY_MAX)
             .filter(|c| is_virtual_key(*c))
             .chain(CONSUMER_BUTTONS)
+            .chain(POINTER_BUTTONS)
             .map(|c| (UI_SET_KEYBIT, c)),
     );
     bits.extend(CONSUMER_RELS.into_iter().map(|c| (UI_SET_RELBIT, c)));
@@ -734,16 +737,21 @@ fn virtual_bits() -> Vec<(Opcode, u16)> {
     bits
 }
 
-/// The virtual keyboard's absolute axis `code`, 0 to VOLUME_MAX: ABS_VOLUME, whatever the range of
-/// the keyboard it comes from (see [`keys::rescale_volume`]). It is left at its last value when
-/// the helper lets go, a keyboard vanishes or events are lost, unlike a button, which is released:
-/// a value to put it back to cannot be known, each keyboard having its own place of rest or none,
-/// and nothing was found that reads the axis back from the virtual keyboard.
+/// The virtual keyboard's absolute axis `code`: ABS_VOLUME, 0 to VOLUME_MAX, whatever the range of
+/// the keyboard it comes from (see [`keys::rescale_volume`]), and the pointer's ABS_X and ABS_Y, 0
+/// to POINTER_MAX across the desktop. Each is left at its last value when the helper lets go, a
+/// keyboard vanishes or events are lost, unlike a button, which is released: a value to put the
+/// volume back to cannot be known, each keyboard having its own place of rest or none, and nothing
+/// was found that reads the axis back from the virtual keyboard; the pointer stays where it was put.
 fn virtual_axis(code: u16) -> libc::uinput_abs_setup {
     // SAFETY: uinput_abs_setup is plain data, for which zero is a valid value.
     let mut setup: libc::uinput_abs_setup = unsafe { std::mem::zeroed() };
     setup.code = code;
-    setup.absinfo.maximum = VOLUME_MAX;
+    setup.absinfo.maximum = if POINTER_ABS.contains(&code) {
+        i32::from(POINTER_MAX)
+    } else {
+        VOLUME_MAX
+    };
     setup
 }
 
@@ -1113,8 +1121,8 @@ mod tests {
         for code in CONSUMER_RELS {
             assert!(has(UI_SET_RELBIT, code), "{code:#x}");
         }
-        // Nothing that would make it a pointer, a joystick or a tablet pad: no other axis, and of
-        // the buttons only those of consumer controls.
+        // Nothing that would make it a relative mouse, a joystick or a tablet pad: no other
+        // relative axis, and of the buttons only those of consumer controls and the pointer's.
         assert_eq!(
             bits.iter().filter(|(op, _)| *op == UI_SET_RELBIT).count(),
             CONSUMER_RELS.len()
@@ -1122,7 +1130,9 @@ mod tests {
         for (op, code) in &bits {
             if *op == UI_SET_KEYBIT {
                 assert!(
-                    is_virtual_key(*code) || CONSUMER_BUTTONS.contains(code),
+                    is_virtual_key(*code)
+                        || CONSUMER_BUTTONS.contains(code)
+                        || POINTER_BUTTONS.contains(code),
                     "{code:#x}"
                 );
             }
@@ -1133,6 +1143,58 @@ mod tests {
             (ABS_VOLUME, 0, VOLUME_MAX)
         );
         assert_eq!(CONSUMER_ABS, [ABS_VOLUME]);
+    }
+
+    /// What udev's input_id makes of the virtual keyboard's bits, as test_pointers decides in
+    /// udev-builtin-input_id.c: a mouse with absolute axes, which libinput then reads as an absolute
+    /// pointer, and never a tablet, touchpad, touchscreen, joystick or tablet pad, any of which
+    /// would have its keys or its moves read otherwise or not at all.
+    #[test]
+    fn the_virtual_keyboard_is_an_absolute_mouse_to_udev_and_nothing_else() {
+        let bits = virtual_bits();
+        let key = |code: u16| bits.contains(&(UI_SET_KEYBIT, code));
+        let rel = |code: u16| bits.contains(&(UI_SET_RELBIT, code));
+        let abs: Vec<u16> = CONSUMER_ABS.into_iter().chain(POINTER_ABS).collect();
+        let has_abs = |code: u16| abs.contains(&code);
+        assert!(
+            has_abs(keys::ABS_X) && has_abs(keys::ABS_Y),
+            "absolute coordinates"
+        );
+        assert!(
+            !has_abs(keys::ABS_Z),
+            "no third axis, which would make an accelerometer"
+        );
+        assert!(
+            (keys::BTN_LEFT..keys::BTN_JOYSTICK).any(key),
+            "a mouse button"
+        );
+        // BTN_STYLUS, BTN_TOOL_PEN and BTN_TOOL_FINGER: a tablet or a touchpad.
+        for code in [0x14b, 0x140, 0x145, keys::BTN_TOUCH] {
+            assert!(!key(code), "{code:#x}");
+        }
+        // REL_X and REL_Y: a relative mouse, which libinput would accelerate.
+        assert!(!rel(0x00) && !rel(0x01));
+        // A joystick's buttons and axes.
+        assert!((keys::BTN_JOYSTICK..0x140).all(|c| !key(c)));
+        assert!(
+            (keys::BTN_TRIGGER_HAPPY1..=keys::BTN_TRIGGER_HAPPY40).all(|c| !key(c))
+                && (keys::BTN_DPAD_UP..=keys::BTN_DPAD_RIGHT).all(|c| !key(c))
+        );
+        assert!(
+            (keys::ABS_RX..0x18).all(|c| !has_abs(c)),
+            "ABS_RX to ABS_PRESSURE"
+        );
+        // A tablet pad's BTN_0 and BTN_1 together.
+        assert!(!(key(keys::BTN_0) && key(keys::BTN_1)));
+        for code in POINTER_ABS {
+            let axis = virtual_axis(code);
+            assert_eq!(
+                (axis.code, axis.absinfo.minimum, axis.absinfo.maximum),
+                (code, 0, i32::from(POINTER_MAX))
+            );
+        }
+        // Its keys are still a keyboard's.
+        assert!(key(keys::KEY_A) && key(keys::KEY_LEFTSHIFT));
     }
 
     #[test]

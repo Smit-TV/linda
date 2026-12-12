@@ -38,6 +38,9 @@
 //!   for its verdict, and its bound, as a press read from a keyboard does.
 //! - A late pass puts out only a modifier the user is holding and the client kept, in the place in
 //!   line of a press still waiting, and never once the helper has let go since.
+//! - The client's pointer moves and clicks go out only while the helper captures for it in front, as
+//!   its typed keys do, and a button it pressed is released with every key whenever the helper lets
+//!   go.
 //! - The light probe's lights never leave the virtual keyboard: none is reported, nor shown on a
 //!   keyboard, and they are put back before anything is grabbed.
 
@@ -50,10 +53,10 @@ use crate::device::{
 };
 use crate::keys::{
     Assessment, CHORD, EV_ABS, EV_KEY, EV_SYN, KEY_CAPSLOCK, KEY_CNT, KEY_KP0, KEY_LEFTALT,
-    KEY_RIGHTALT, KEY_SYSRQ, KeySet, LED_COMPOSE, LED_NUML, LEDS, MODIFIERS, READER_MODIFIERS,
-    SYN_DROPPED, SYN_REPORT, axis_deflection_pct, axis_release_pct, is_consumer_control,
-    is_controller_axis, is_controller_button, is_controller_hat, is_controller_unipolar_axis,
-    is_virtual_key, modifies, typeable,
+    KEY_RIGHTALT, KEY_SYSRQ, KeySet, LED_COMPOSE, LED_NUML, LEDS, MODIFIERS, POINTER_ABS,
+    READER_MODIFIERS, SYN_DROPPED, SYN_REPORT, axis_deflection_pct, axis_release_pct,
+    is_consumer_control, is_controller_axis, is_controller_button, is_controller_hat,
+    is_controller_unipolar_axis, is_virtual_key, modifies, typeable,
 };
 use crate::protocol::*;
 
@@ -243,33 +246,49 @@ struct Client {
     /// The features it was granted.
     features: u32,
     typing: Bucket,
+    /// The bucket of POINTER_PER_SECOND and POINTER_BURST, for its pointer moves and buttons.
+    pointing: Bucket,
     /// It was sent VIRTUAL, which comes once for each client.
     virtual_told: bool,
     controller_mode: ControllerMode,
     controller_deadzone: u8,
 }
 
-/// The bucket of TYPED_PER_SECOND and TYPED_BURST: how many typed keys it holds, and since when it
-/// has been filling.
+/// A bucket such as that of TYPED_PER_SECOND and TYPED_BURST: how many it holds, and since when it
+/// has been filling, at `per_second` up to `burst`.
 struct Bucket {
     keys: u32,
     since: Instant,
+    per_second: u32,
+    burst: u32,
 }
 
 impl Bucket {
-    fn full(now: Instant) -> Bucket {
+    /// The bucket of typed keys.
+    fn typing(now: Instant) -> Bucket {
+        Bucket::full(now, TYPED_PER_SECOND, TYPED_BURST)
+    }
+
+    /// The bucket of pointer moves and buttons.
+    fn pointing(now: Instant) -> Bucket {
+        Bucket::full(now, POINTER_PER_SECOND, POINTER_BURST)
+    }
+
+    fn full(now: Instant, per_second: u32, burst: u32) -> Bucket {
         Bucket {
-            keys: TYPED_BURST,
+            keys: burst,
             since: now,
+            per_second,
+            burst,
         }
     }
 
     fn fill(&mut self, now: Instant) {
-        let each = Duration::from_secs(1) / TYPED_PER_SECOND;
+        let each = Duration::from_secs(1) / self.per_second;
         let earned = now.saturating_duration_since(self.since).as_nanos() / each.as_nanos();
-        let keys = (u128::from(self.keys) + earned).min(u128::from(TYPED_BURST)) as u32;
+        let keys = (u128::from(self.keys) + earned).min(u128::from(self.burst)) as u32;
         // Time spent full earns nothing, and the part of a key not yet earned is kept.
-        if keys == TYPED_BURST {
+        if keys == self.burst {
             self.since = now;
         } else {
             self.since += each * (keys - self.keys);
@@ -333,6 +352,11 @@ pub struct Core<D: Devices> {
     pressed: Vec<u16>,
     /// The keys the client has typed down and not yet typed up, whether or not they went out.
     typed_down: KeySet,
+    /// The pointer buttons the client has pressed and not yet released, which went out.
+    pointer_down: KeySet,
+    /// Where the virtual keyboard's pointer axes are, as the kernel has them: it passes on a value
+    /// only when it changes. None when it cannot be known, as after a write the device did not take.
+    pointer_at: Option<(u16, u16)>,
     /// The kernel's SysRq handler may be active for the virtual keyboard: a press of SysRq went out
     /// there while an Alt was down there, and an Alt still is. The kernel takes every press on the
     /// device for a SysRq command meanwhile.
@@ -402,6 +426,8 @@ impl<D: Devices> Core<D> {
             late: Vec::new(),
             pressed: vec![0; KEY_CNT],
             typed_down: KeySet::new(),
+            pointer_down: KeySet::new(),
+            pointer_at: None,
             sysrq_active: false,
             leds: None,
             leds_by: None,
@@ -644,7 +670,8 @@ impl<D: Devices> Core<D> {
                     wants: false,
                     last_heard: now,
                     features: features & FEATURES_KNOWN,
-                    typing: Bucket::full(now),
+                    typing: Bucket::typing(now),
+                    pointing: Bucket::pointing(now),
                     virtual_told: false,
                     controller_mode: ControllerMode::Off,
                     controller_deadzone: 25,
@@ -1112,6 +1139,16 @@ impl<D: Devices> Core<D> {
                 c.controller_mode = mode;
                 c.controller_deadzone = deadzone;
             }
+            FromClient::PointerMove { .. } | FromClient::PointerButton { .. }
+                if c.features & FEATURE_POINTER == 0 =>
+            {
+                let why = format!("{} without FEATURE_POINTER", name(&msg));
+                self.drop_later(Goodbye::Malformed, why)
+            }
+            FromClient::PointerMove { tag, x, y } => self.pointer_move(tag, x, y, now),
+            FromClient::PointerButton { tag, button, press } => {
+                self.pointer_button(tag, button.code(), press, now)
+            }
         }
     }
 
@@ -1320,6 +1357,96 @@ impl<D: Devices> Core<D> {
             frame: None,
         });
         self.advance(now);
+    }
+
+    /// POINTER_MOVE: the pointer to x and y on the virtual keyboard at once, or refused, and answered
+    /// with POINTED either way.
+    fn pointer_move(&mut self, tag: u32, x: u16, y: u16, now: Instant) {
+        let outcome = if !self.may_type() {
+            POINTED_REFUSED_STATE
+        } else if !self.client.as_mut().is_some_and(|c| c.pointing.take(now)) {
+            POINTED_REFUSED_FULL
+        } else if self.virtual_broken {
+            POINTED_LOST
+        } else {
+            self.put_pointer(x, y)
+        };
+        self.send_client(ToClient::Pointed { tag, outcome });
+    }
+
+    /// Puts the pointer's axes at x and y. The kernel passes on only an axis whose value changed, so
+    /// for a move to where the last one put them, which the user's own mouse may have left since, the
+    /// pointer first goes one step aside, in a report of its own.
+    fn put_pointer(&mut self, x: u16, y: u16) -> u8 {
+        let Virt::Ready(v) = &mut self.virt else {
+            return POINTED_REFUSED_STATE;
+        };
+        let axis = |code: u16, value: u16| InputEvent {
+            kind: EV_ABS,
+            code,
+            value: i32::from(value),
+        };
+        let [abs_x, abs_y] = POINTER_ABS;
+        let mut frames = Vec::with_capacity(2);
+        if self.pointer_at == Some((x, y)) {
+            let aside = if x == POINTER_MAX { x - 1 } else { x + 1 };
+            frames.push(vec![axis(abs_x, aside)]);
+        }
+        frames.push(vec![axis(abs_x, x), axis(abs_y, y)]);
+        for frame in frames {
+            if let Err(e) = v.emit_frame(&frame) {
+                log!("the virtual keyboard did not take a pointer move: {e}");
+                self.pointer_at = None;
+                self.virtual_broken = true;
+                return POINTED_LOST;
+            }
+        }
+        self.pointer_at = Some((x, y));
+        POINTED_OUT
+    }
+
+    /// POINTER_BUTTON: the button pressed or released on the virtual keyboard at once, or refused,
+    /// and answered with POINTED either way. A release of a button the client pressed is never
+    /// refused, since it would leave the button down.
+    fn pointer_button(&mut self, tag: u32, code: u16, press: bool, now: Instant) {
+        let down = self.pointer_down.contains(code);
+        let refused = if !press {
+            (!down).then_some(POINTED_NOT_DOWN)
+        } else if !self.may_type() {
+            Some(POINTED_REFUSED_STATE)
+        } else if down || self.sysrq_refuses(code) {
+            Some(POINTED_REFUSED_BUTTON)
+        } else {
+            None
+        };
+        let refused = match refused {
+            None if !self.client.as_mut().is_some_and(|c| c.pointing.take(now)) && press => {
+                Some(POINTED_REFUSED_FULL)
+            }
+            r => r,
+        };
+        let outcome = if let Some(outcome) = refused {
+            outcome
+        } else if press {
+            let before = self.pressed[usize::from(code)];
+            if !self.virtual_broken {
+                self.press_virtual(code);
+            }
+            if self.pressed[usize::from(code)] > before {
+                self.pointer_down.insert(code);
+                POINTED_OUT
+            } else {
+                POINTED_LOST
+            }
+        } else {
+            self.pointer_down.remove(code);
+            if self.release_virtual(code) {
+                POINTED_OUT
+            } else {
+                POINTED_LOST
+            }
+        };
+        self.send_client(ToClient::Pointed { tag, outcome });
     }
 
     /// Whether the helper types now: it captures for the client, whose session is in front, with
@@ -1644,6 +1771,8 @@ impl<D: Devices> Core<D> {
                 match self.devices.create_virtual() {
                     Ok(mut v) => {
                         log!("made the virtual keyboard");
+                        // The kernel starts a device's axes at 0.
+                        self.pointer_at = Some((0, 0));
                         let mut probe = None;
                         if let Some(c) = &self.client
                             && c.features & FEATURE_VIRTUAL_SEEN != 0
@@ -1817,6 +1946,8 @@ impl<D: Devices> Core<D> {
         log!("the virtual keyboard failed; it is destroyed, and the kernel releases what it held");
         self.virt = Virt::Absent;
         self.pressed.fill(0);
+        self.pointer_down = KeySet::new();
+        self.pointer_at = None;
         // The kernel keeps the handler's state per device, and a new virtual keyboard starts idle.
         self.sysrq_active = false;
         if self.capturing {
@@ -2586,6 +2717,8 @@ impl<D: Devices> Core<D> {
         }
         self.sysrq_active = false;
         self.passed.clear();
+        // Released with the keys above.
+        self.pointer_down = KeySet::new();
         // Never on the virtual keyboard, they need no release, and must not go out as taps.
         self.held_back.clear();
         let mut keyboards = std::mem::take(&mut self.keyboards);
@@ -2736,6 +2869,8 @@ fn name(m: &FromClient) -> &'static str {
         FromClient::Type { .. } => "TYPE",
         FromClient::LatePass { .. } => "LATE_PASS",
         FromClient::SetController { .. } => "SET_CONTROLLER",
+        FromClient::PointerMove { .. } => "POINTER_MOVE",
+        FromClient::PointerButton { .. } => "POINTER_BUTTON",
     }
 }
 

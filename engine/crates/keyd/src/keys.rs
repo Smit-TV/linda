@@ -63,6 +63,8 @@ pub const KEY_CNT: usize = KEY_MAX as usize + 1;
 pub const BTN_0: u16 = 0x100;
 pub const BTN_1: u16 = 0x101;
 pub const BTN_LEFT: u16 = 0x110;
+pub const BTN_RIGHT: u16 = 0x111;
+pub const BTN_MIDDLE: u16 = 0x112;
 pub const BTN_JOYSTICK: u16 = 0x120;
 pub const BTN_DEAD: u16 = 0x12f;
 pub const BTN_GAMEPAD: u16 = 0x130;
@@ -134,6 +136,16 @@ pub fn is_virtual_key(code: u16) -> bool {
 pub const CONSUMER_RELS: [u16; 2] = [REL_HWHEEL, REL_HWHEEL_HI_RES];
 pub const CONSUMER_ABS: [u16; 1] = [ABS_VOLUME];
 pub const CONSUMER_BUTTONS: [u16; 1] = [BTN_0];
+
+/// The virtual keyboard's pointer, on every virtual keyboard whatever its client asked for, which a
+/// client granted [`crate::protocol::FEATURE_POINTER`] moves and clicks: absolute axes and the
+/// three buttons of a mouse. With them, and without BTN_TOUCH, a tool or INPUT_PROP_DIRECT, udev
+/// takes the device for a mouse with absolute axes as well as a keyboard
+/// (is_abs_mouse in udev-builtin-input_id.c), and libinput reports absolute pointer motion of it.
+/// Neither axis is one of the joystick axes udev looks for (ABS_RX to ABS_PRESSURE), and no button is
+/// BTN_1, which with BTN_0 and a wheel would make it a tablet pad, whose keys libinput does not read.
+pub const POINTER_ABS: [u16; 2] = [ABS_X, ABS_Y];
+pub const POINTER_BUTTONS: [u16; 3] = [BTN_LEFT, BTN_RIGHT, BTN_MIDDLE];
 
 /// Whether an event of this type and code is one of the consumer controls above.
 pub fn is_consumer_control(kind: u16, code: u16) -> bool {
