@@ -1,0 +1,7 @@
+{
+	"uuid": "linda@mudb0y.github.io",
+	"name": "Linda screen reader",
+	"description": "Tells the Linda screen reader where windows, screens and the mouse pointer are, which GNOME tells no other program, so that Linda can move the mouse pointer to the object a person is on.",
+	"shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+	"url": "https://github.com/getlinda/linda"
+}

@@ -434,6 +434,9 @@ print("; ".join(missing))
   install_data('linux/linda.desktop', install_dir: get_option('datadir') / 'applications')
   install_data('linux/linda-mime.xml', install_dir: get_option('datadir') / 'mime' / 'packages')
   install_data('linux/io.github.mudb0y.linda.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
+  # The GNOME Shell extension that tells Linda where windows are (linuxPlatform/waylandWindows.py).
+  install_subdir('linux/gnome-shell/linda@mudb0y.github.io',
+    install_dir: get_option('datadir') / 'gnome-shell' / 'extensions')
   install_man('linux/linda.1', 'linux/linda-say.1')
 
   configure_file(

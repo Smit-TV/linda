@@ -138,6 +138,8 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		f"{PREFIX}/share/applications/linda.desktop",
 		f"{PREFIX}/share/mime/packages/linda-mime.xml",
 		f"{PREFIX}/share/metainfo/io.github.mudb0y.linda.metainfo.xml",
+		f"{PREFIX}/share/gnome-shell/extensions/linda@mudb0y.github.io/metadata.json",
+		f"{PREFIX}/share/gnome-shell/extensions/linda@mudb0y.github.io/extension.js",
 		f"{PREFIX}/share/man/man1/linda.1",
 		f"{PREFIX}/share/man/man1/linda-say.1",
 		*(f"{installed.libDir}/linda/{name}" for name in LIBRARIES),
