@@ -245,7 +245,8 @@ def installedEnvironment(installed: Installed) -> dict[str, str]:
 	environment = {
 		name: value
 		for name, value in os.environ.items()
-		if name not in values and name not in LIBRARIES.values()
+		if name not in values
+		and name not in LIBRARIES.values()
 		and name not in ("LINDA_BUILD_CONFIG_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR")
 		and name not in ("LINDA_TEST_HOOKS_DIR", "LINDA_AUDIO_CAPTURE_DIR")
 	}
