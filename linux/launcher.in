@@ -1,2 +1,2 @@
 #!/bin/sh
-exec '@PYTHON@' -I -B '@APPDIR@/linda.py'@ARGUMENTS@ "$@"
+exec '@PYTHON@' -I -B '@APPDIR@/linda.py' "$@"
