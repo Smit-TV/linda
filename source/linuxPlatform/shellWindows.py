@@ -57,7 +57,7 @@ MAX_SHELL_CHILDREN = 1000
 MAX_SIZELESS_DEPTH = 4
 #: The extension's interface version that sends the pointer's moves and the colour under it.
 WATCH_VERSION = 2
-#: Seconds between asks to have the pointer's moves while the extension does not answer, or is older.
+#: Seconds between asks to have the pointer's moves, which an extension enabled anew needs.
 WATCH_RETRY_SECONDS = 5
 #: Seconds stopping waits for the thread the moves are heard on.
 WATCH_STOP_SECONDS = 2.0
@@ -200,9 +200,12 @@ class PointerWatch:
 	"""Hears the pointer's moves from the extension, on a thread of its own, and hands each place to
 	onMove there.
 
-	While the extension does not answer, or is one without the moves, it is asked again every
-	WATCH_RETRY_SECONDS, so that one enabled after Linda started is found; when GNOME Shell's name changes
-	hands, as GNOME Shell restarting, at once. The extension stops sending when Linda leaves the bus.
+	The extension is asked for them every WATCH_RETRY_SECONDS, so that one enabled after Linda started is
+	found, and one enabled again is asked again: GNOME Shell disables its extensions while the screen is
+	locked and enables them anew as it is unlocked, and an extension enabled anew knows of no watcher. It
+	is asked at once when it says it is Ready, from version 3, and when GNOME Shell's name changes hands,
+	as GNOME Shell restarting. Asking again is harmless. The extension stops sending when Linda leaves the
+	bus.
 	"""
 
 	def __init__(self, onMove: Callable[[int, int], object]) -> None:
@@ -251,6 +254,17 @@ class PointerWatch:
 			)
 			subscriptions.append(
 				bus.signal_subscribe(
+					BUS_NAME,
+					INTERFACE,
+					"Ready",
+					OBJECT_PATH,
+					None,
+					Gio.DBusSignalFlags.NONE,
+					self._onReady,
+				)
+			)
+			subscriptions.append(
+				bus.signal_subscribe(
 					DBUS_NAME,
 					DBUS_NAME,
 					"NameOwnerChanged",
@@ -294,9 +308,12 @@ class PointerWatch:
 				log.info(f"Mouse tracking waits for Linda's GNOME Shell extension, version 2 or later: {e}")
 			self._scheduleRetry()
 			return
+		if not self.watching:
+			log.info("The mouse is followed through Linda's GNOME Shell extension")
 		self.watching = True
 		self._toldMissing = False
-		log.info("The mouse is followed through Linda's GNOME Shell extension")
+		# Asked again, in case it was enabled anew since.
+		self._scheduleRetry()
 
 	def _scheduleRetry(self) -> None:
 		from gi.repository import GLib
@@ -324,6 +341,9 @@ class PointerWatch:
 		else:
 			self._cancelRetry()
 			self._scheduleRetry()
+
+	def _onReady(self, *args) -> None:
+		self._watch()
 
 	def _onMoved(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
 		x, y = parameters.unpack()
