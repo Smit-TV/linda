@@ -319,6 +319,52 @@
 //! keyboard, as it is made and whenever another keyboard is added, but never Compose, which every
 //! desktop writes off: so only a write that leaves Compose off counts as the desktop's.
 //!
+//! # The pointer, with FEATURE_POINTER
+//!
+//! For a screen reader that has no other way to move the pointer or click, as in a Wayland session,
+//! where no program may: the helper puts the client's pointer moves and button presses on its
+//! virtual keyboard, which is an absolute pointer too. uinput makes one device on each open of
+//! /dev/uinput, and the helper has the one systemd hands it, so the pointer cannot be a device of its
+//! own. The virtual keyboard always has, besides its keys, the axes ABS_X and ABS_Y, from 0 to
+//! [`POINTER_MAX`], and the buttons BTN_LEFT, BTN_RIGHT and BTN_MIDDLE, without BTN_TOUCH,
+//! INPUT_PROP_DIRECT or a tool: udev then takes it for a mouse with absolute axes as well as a
+//! keyboard (is_abs_mouse in udev-builtin-input_id.c, the path of a virtual machine's USB tablet),
+//! and libinput reports its moves as absolute pointer motion, which mutter, KWin, sway and the X
+//! server map onto the whole desktop: the axes' range spans the bounding box of every monitor, in
+//! the desktop's logical pixels, as Windows' MOUSEEVENTF_ABSOLUTE does, a value v standing for
+//! v * width / 65536. Its bus is BUS_VIRTUAL, so libinput never takes it for an external mouse, which
+//! a touchpad set to be off while a mouse is plugged in would heed.
+//!
+//! POINTER_MOVE: a tag of the client's choosing, then x and y, each 0 to POINTER_MAX. POINTER_BUTTON:
+//! a tag, the button, [`POINTER_LEFT`], [`POINTER_RIGHT`] or [`POINTER_MIDDLE`], and 1 to press it or 0
+//! to release it. A button or value other than these is malformed and ends the connection; every x and
+//! y is one. Neither waits in line: each goes on the virtual keyboard as it comes, a button's press
+//! after the modifiers held back, as a key's press does, so that a click under a modifier the user
+//! holds has that modifier, and a click while presses still wait for their verdicts goes ahead of
+//! them, as a click with the mouse would.
+//!
+//! The kernel passes on an axis only when its value changes, so a move to the place of the last one,
+//! after which the user's own mouse may have moved the pointer, would reach nobody: the helper then
+//! first moves the pointer one step aside along x, in a report of its own, and then to the place.
+//! A move that changes one axis alone still lands at both, since libinput keeps the device's last
+//! value of each.
+//!
+//! Each is answered by one POINTED, its tag and the outcome:
+//! - [`POINTED_OUT`]: it went on the virtual keyboard;
+//! - [`POINTED_REFUSED_STATE`]: the helper is not capturing for a client whose session is in front,
+//!   with its virtual keyboard taken up, as for typing;
+//! - [`POINTED_REFUSED_BUTTON`]: a press of a button the client holds down already, or any press while
+//!   the kernel's SysRq handler may be active for the virtual keyboard (see the rules of typing);
+//! - [`POINTED_REFUSED_FULL`]: they come too fast: more than [`POINTER_PER_SECOND`] a second over time,
+//!   in bursts of up to [`POINTER_BURST`]. A release counts, and is never refused by it;
+//! - [`POINTED_NOT_DOWN`]: a release of a button the client has not pressed;
+//! - [`POINTED_LOST`]: the virtual keyboard did not take it, and the helper lets go.
+//!
+//! A button the client pressed is released, with every key, whenever the helper lets go, for whatever
+//! reason, and is then no longer down: its release after that is answered POINTED_NOT_DOWN. The
+//! pointer is left where the last move put it. Moves and clicks never count toward the emergency
+//! chord, nor toward UNANSWERED_SPAN, and are never sent back as KEY.
+//!
 //! # Time bounds
 //!
 //! Every wait the helper makes has a bound, named here with the reasoning for its value. WELCOME
@@ -481,9 +527,16 @@ pub const FEATURE_VIRTUAL_SEEN: u32 = 8;
 /// SET_CONTROLLER and CONTROLLER_INPUT: the helper watches game controllers without grabbing them
 /// and tells the client when a button is pressed or a stick or trigger crosses the dead zone.
 pub const FEATURE_CONTROLLER: u32 = 16;
+/// POINTER_MOVE, POINTER_BUTTON and POINTED: the client moves the pointer and presses its buttons
+/// through the virtual keyboard.
+pub const FEATURE_POINTER: u32 = 32;
 /// The features this helper grants.
-pub const FEATURES_KNOWN: u32 =
-    FEATURE_WAIT | FEATURE_TYPING | FEATURE_LATE_PASS | FEATURE_VIRTUAL_SEEN | FEATURE_CONTROLLER;
+pub const FEATURES_KNOWN: u32 = FEATURE_WAIT
+    | FEATURE_TYPING
+    | FEATURE_LATE_PASS
+    | FEATURE_VIRTUAL_SEEN
+    | FEATURE_CONTROLLER
+    | FEATURE_POINTER;
 /// How many of the KEYs last sent the helper remembers, with [`FEATURE_LATE_PASS`], to judge a
 /// LATE_PASS by. A client names a press it has just been sent as the second, one still waiting
 /// for its verdict, and as the first a modifier the user is still holding; a thousand KEYs is some
@@ -507,6 +560,15 @@ pub const TYPED_WAITING_LIMIT: usize = 64;
 /// focus.
 pub const TYPED_PER_SECOND: u32 = 100;
 pub const TYPED_BURST: u32 = 200;
+/// The largest value of the pointer's axes, with [`FEATURE_POINTER`]: they run from 0 to this across
+/// the whole desktop, 65536 steps as Windows' MOUSEEVENTF_ABSOLUTE has.
+pub const POINTER_MAX: u16 = 0xffff;
+/// How many pointer moves and button presses and releases a second the helper takes over time, and
+/// how many at once after a pause, with [`FEATURE_POINTER`]: a bucket as typing's. A screen reader
+/// moves the pointer and clicks at a person's command, a few times a second at most, and drags in a
+/// few dozen steps; a client gone wrong cannot click a thousand times a second.
+pub const POINTER_PER_SECOND: u32 = 100;
+pub const POINTER_BURST: u32 = 100;
 
 /// The press wants a verdict.
 pub const KEY_ASK: u8 = 0x01;
@@ -556,6 +618,15 @@ pub const SET_CONTROLLER: u8 = 0x08;
 pub const CONTROLLER_OFF: u8 = 0;
 pub const CONTROLLER_BUTTONS: u8 = 1;
 pub const CONTROLLER_BUTTONS_AND_STICKS: u8 = 2;
+/// `<BIHH`, with [`FEATURE_POINTER`]: type, a tag of the client's choosing, then x and y, each 0 to
+/// [`POINTER_MAX`] across the whole desktop.
+pub const POINTER_MOVE: u8 = 0x09;
+/// `<BIBB`, with [`FEATURE_POINTER`]: type, a tag of the client's choosing, the button
+/// ([`POINTER_LEFT`], [`POINTER_RIGHT`] or [`POINTER_MIDDLE`]), and 1 to press it or 0 to release it.
+pub const POINTER_BUTTON: u8 = 0x0A;
+pub const POINTER_LEFT: u8 = 1;
+pub const POINTER_RIGHT: u8 = 2;
+pub const POINTER_MIDDLE: u8 = 3;
 
 // The helper's messages.
 /// `<BHIHHHH`: type, version, features granted, then in milliseconds VERDICT_TIMEOUT,
@@ -606,6 +677,16 @@ pub const VIRTUAL_OLD: u8 = 3;
 pub const CONTROLLER_INPUT: u8 = 0x8B;
 pub const CONTROLLER_KIND_BUTTON: u8 = 1;
 pub const CONTROLLER_KIND_AXIS: u8 = 2;
+/// `<BIB`, with [`FEATURE_POINTER`]: type, the tag of the POINTER_MOVE or POINTER_BUTTON it answers,
+/// and the outcome, one of the POINTED_ values.
+pub const POINTED: u8 = 0x8C;
+/// POINTED's outcomes, as the module's text gives them.
+pub const POINTED_OUT: u8 = 1;
+pub const POINTED_REFUSED_STATE: u8 = 2;
+pub const POINTED_REFUSED_BUTTON: u8 = 3;
+pub const POINTED_REFUSED_FULL: u8 = 4;
+pub const POINTED_NOT_DOWN: u8 = 5;
+pub const POINTED_LOST: u8 = 6;
 
 /// Why the helper let go of every keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -734,6 +815,41 @@ pub enum FromClient {
         mode: ControllerMode,
         deadzone: u8,
     },
+    /// POINTER_MOVE, once [`FEATURE_POINTER`] is granted: x and y, each 0 to [`POINTER_MAX`].
+    PointerMove {
+        tag: u32,
+        x: u16,
+        y: u16,
+    },
+    /// POINTER_BUTTON, once [`FEATURE_POINTER`] is granted.
+    PointerButton {
+        tag: u32,
+        button: PointerButton,
+        press: bool,
+    },
+}
+
+/// POINTER_BUTTON's button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PointerButton {
+    /// [`POINTER_LEFT`].
+    Left = POINTER_LEFT,
+    /// [`POINTER_RIGHT`].
+    Right = POINTER_RIGHT,
+    /// [`POINTER_MIDDLE`].
+    Middle = POINTER_MIDDLE,
+}
+
+impl PointerButton {
+    /// The kernel's code of the button: BTN_LEFT, BTN_RIGHT or BTN_MIDDLE.
+    pub fn code(self) -> u16 {
+        match self {
+            PointerButton::Left => crate::keys::BTN_LEFT,
+            PointerButton::Right => crate::keys::BTN_RIGHT,
+            PointerButton::Middle => crate::keys::BTN_MIDDLE,
+        }
+    }
 }
 
 /// SET_CONTROLLER's mode.
@@ -814,6 +930,12 @@ pub enum ToClient {
     /// With [`FEATURE_CONTROLLER`]: [`CONTROLLER_KIND_BUTTON`] or [`CONTROLLER_KIND_AXIS`].
     ControllerInput {
         kind: u8,
+    },
+    /// With [`FEATURE_POINTER`]: the outcome, one of the POINTED_ values, of the POINTER_MOVE or
+    /// POINTER_BUTTON with this tag.
+    Pointed {
+        tag: u32,
+        outcome: u8,
     },
 }
 
@@ -923,6 +1045,11 @@ impl ToClient {
                 b.push(CONTROLLER_INPUT);
                 b.push(*kind);
             }
+            ToClient::Pointed { tag, outcome } => {
+                b.push(POINTED);
+                b.extend_from_slice(&tag.to_le_bytes());
+                b.push(*outcome);
+            }
         }
         b
     }
@@ -1013,6 +1140,14 @@ impl ToClient {
                 }
                 ToClient::ControllerInput { kind }
             }
+            POINTED => {
+                r.fixed("POINTED", 6)?;
+                let (tag, outcome) = (r.u32(), r.u8());
+                if !(POINTED_OUT..=POINTED_LOST).contains(&outcome) {
+                    return Err(Malformed(format!("unknown POINTED outcome {outcome}")));
+                }
+                ToClient::Pointed { tag, outcome }
+            }
             t => return Err(Malformed(format!("unknown message type {t:#04x}"))),
         };
         Ok(message)
@@ -1069,6 +1204,18 @@ impl FromClient {
                 b.push(*mode as u8);
                 b.push(*deadzone);
             }
+            FromClient::PointerMove { tag, x, y } => {
+                b.push(POINTER_MOVE);
+                b.extend_from_slice(&tag.to_le_bytes());
+                b.extend_from_slice(&x.to_le_bytes());
+                b.extend_from_slice(&y.to_le_bytes());
+            }
+            FromClient::PointerButton { tag, button, press } => {
+                b.push(POINTER_BUTTON);
+                b.extend_from_slice(&tag.to_le_bytes());
+                b.push(*button as u8);
+                b.push(u8::from(*press));
+            }
         }
         b
     }
@@ -1089,8 +1236,42 @@ impl FromClient {
             Some(&SET_CONTROLLER) if features & FEATURE_CONTROLLER != 0 => {
                 FromClient::decode_set_controller(m)
             }
+            Some(&POINTER_MOVE) if features & FEATURE_POINTER != 0 => {
+                let mut r = Reader::new(m)?;
+                r.fixed("POINTER_MOVE", 9)?;
+                Ok(FromClient::PointerMove {
+                    tag: r.u32(),
+                    x: r.u16(),
+                    y: r.u16(),
+                })
+            }
+            Some(&POINTER_BUTTON) if features & FEATURE_POINTER != 0 => {
+                FromClient::decode_pointer_button(m)
+            }
             _ => FromClient::decode(m),
         }
+    }
+
+    fn decode_pointer_button(m: &[u8]) -> Result<FromClient, Malformed> {
+        let mut r = Reader::new(m)?;
+        r.fixed("POINTER_BUTTON", 7)?;
+        let tag = r.u32();
+        let button = match r.u8() {
+            POINTER_LEFT => PointerButton::Left,
+            POINTER_RIGHT => PointerButton::Right,
+            POINTER_MIDDLE => PointerButton::Middle,
+            b => {
+                return Err(Malformed(format!(
+                    "POINTER_BUTTON of button {b}, not 1, 2 or 3"
+                )));
+            }
+        };
+        let press = match r.u8() {
+            0 => false,
+            1 => true,
+            v => return Err(Malformed(format!("POINTER_BUTTON {v} is not 0 or 1"))),
+        };
+        Ok(FromClient::PointerButton { tag, button, press })
     }
 
     fn decode_set_controller(m: &[u8]) -> Result<FromClient, Malformed> {
@@ -1345,6 +1526,10 @@ mod tests {
             ToClient::ControllerInput {
                 kind: CONTROLLER_KIND_BUTTON,
             },
+            ToClient::Pointed {
+                tag: 0x0102_0304,
+                outcome: POINTED_REFUSED_FULL,
+            },
         ]
     }
 
@@ -1392,6 +1577,10 @@ mod tests {
         assert_eq!(
             all[9].encode(),
             vec![CONTROLLER_INPUT, CONTROLLER_KIND_BUTTON]
+        );
+        assert_eq!(
+            all[10].encode(),
+            vec![POINTED, 4, 3, 2, 1, POINTED_REFUSED_FULL]
         );
         let key = all[2].encode();
         assert_eq!(key[0], KEY);
@@ -1480,10 +1669,11 @@ mod tests {
             FEATURE_LATE_PASS,
             FEATURE_VIRTUAL_SEEN,
             FEATURE_CONTROLLER,
+            FEATURE_POINTER,
         ];
         assert!(features.iter().all(|f| f.count_ones() == 1));
-        assert_eq!(features.iter().fold(0, |all, f| all | f), 0b1_1111);
-        assert_eq!(FEATURES_KNOWN, 0b1_1111);
+        assert_eq!(features.iter().fold(0, |all, f| all | f), 0b11_1111);
+        assert_eq!(FEATURES_KNOWN, 0b11_1111);
         let client = [
             HELLO,
             START,
@@ -1493,6 +1683,8 @@ mod tests {
             TYPE,
             LATE_PASS,
             SET_CONTROLLER,
+            POINTER_MOVE,
+            POINTER_BUTTON,
         ];
         let helper = [
             WELCOME,
@@ -1506,6 +1698,7 @@ mod tests {
             TYPED,
             VIRTUAL,
             CONTROLLER_INPUT,
+            POINTED,
         ];
         assert!(client.iter().all(|t| *t < 0x80) && helper.iter().all(|t| *t >= 0x80));
         let mut all: Vec<u8> = client.iter().chain(&helper).copied().collect();
@@ -1540,7 +1733,8 @@ mod tests {
             | FEATURE_WAIT
             | FEATURE_LATE_PASS
             | FEATURE_VIRTUAL_SEEN
-            | FEATURE_CONTROLLER;
+            | FEATURE_CONTROLLER
+            | FEATURE_POINTER;
         let [typed, late] = planned_client_messages();
         for (m, asked, dropped_for) in [
             (typed, every, None),
@@ -1757,6 +1951,99 @@ mod tests {
             &[CONTROLLER_INPUT, 0],
             &[CONTROLLER_INPUT, 3],
             &[CONTROLLER_INPUT, 1, 0],
+        ] {
+            assert!(ToClient::decode(broken).is_err(), "{broken:?}");
+        }
+    }
+
+    #[test]
+    fn the_pointers_messages_come_back_as_they_went_and_only_once_granted() {
+        let moved = FromClient::PointerMove {
+            tag: 0x0102_0304,
+            x: 0x0506,
+            y: POINTER_MAX,
+        };
+        let b = moved.encode();
+        assert_eq!(b, vec![POINTER_MOVE, 4, 3, 2, 1, 6, 5, 0xff, 0xff]);
+        assert_eq!(FromClient::decode_granted(&b, FEATURE_POINTER), Ok(moved));
+        for (button, value) in [
+            (PointerButton::Left, POINTER_LEFT),
+            (PointerButton::Right, POINTER_RIGHT),
+            (PointerButton::Middle, POINTER_MIDDLE),
+        ] {
+            for press in [true, false] {
+                let m = FromClient::PointerButton {
+                    tag: 7,
+                    button,
+                    press,
+                };
+                let b = m.encode();
+                assert_eq!(b, vec![POINTER_BUTTON, 7, 0, 0, 0, value, u8::from(press)]);
+                assert_eq!(FromClient::decode_granted(&b, FEATURE_POINTER), Ok(m));
+            }
+        }
+        assert_eq!(
+            [
+                PointerButton::Left.code(),
+                PointerButton::Right.code(),
+                PointerButton::Middle.code()
+            ],
+            [0x110, 0x111, 0x112]
+        );
+        // Of a type unknown to a client not granted the feature.
+        let every_other = FEATURES_KNOWN & !FEATURE_POINTER;
+        for (m, t) in [
+            (
+                FromClient::PointerMove { tag: 1, x: 0, y: 0 }.encode(),
+                "0x09",
+            ),
+            (
+                FromClient::PointerButton {
+                    tag: 1,
+                    button: PointerButton::Left,
+                    press: true,
+                }
+                .encode(),
+                "0x0a",
+            ),
+        ] {
+            for features in [0, every_other] {
+                let e = FromClient::decode_granted(&m, features).unwrap_err();
+                assert!(e.0.contains(&format!("unknown message type {t}")), "{e}");
+            }
+        }
+        for (m, why) in [
+            (
+                vec![POINTER_MOVE, 1, 0, 0, 0, 0, 0, 0],
+                "POINTER_MOVE of 8 bytes",
+            ),
+            (
+                vec![POINTER_MOVE, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+                "POINTER_MOVE of 10 bytes",
+            ),
+            (
+                vec![POINTER_BUTTON, 1, 0, 0, 0, 1],
+                "POINTER_BUTTON of 6 bytes",
+            ),
+            (vec![POINTER_BUTTON, 1, 0, 0, 0, 0, 1], "button 0"),
+            (vec![POINTER_BUTTON, 1, 0, 0, 0, 4, 1], "button 4"),
+            (
+                vec![POINTER_BUTTON, 1, 0, 0, 0, 1, 2],
+                "POINTER_BUTTON 2 is not 0 or 1",
+            ),
+        ] {
+            let e = FromClient::decode_granted(&m, FEATURE_POINTER).unwrap_err();
+            assert!(e.0.contains(why), "{m:?}: {e}");
+        }
+        for outcome in POINTED_OUT..=POINTED_LOST {
+            let m = ToClient::Pointed { tag: 9, outcome };
+            assert_eq!(ToClient::decode(&m.encode()), Ok(m));
+        }
+        for broken in [
+            &[POINTED, 9, 0, 0, 0][..],
+            &[POINTED, 9, 0, 0, 0, 0],
+            &[POINTED, 9, 0, 0, 0, 7],
+            &[POINTED, 9, 0, 0, 0, 1, 0],
         ] {
             assert!(ToClient::decode(broken).is_err(), "{broken:?}");
         }

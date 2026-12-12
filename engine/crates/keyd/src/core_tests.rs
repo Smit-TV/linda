@@ -6259,3 +6259,380 @@ fn a_stick_rearms_inside_the_widest_dead_zones() {
         );
     }
 }
+
+// The pointer, with FEATURE_POINTER.
+
+impl T {
+    /// As capturing, with FEATURE_POINTER asked for and granted.
+    fn pointing() -> (T, u32) {
+        let mut t = T::new();
+        let k = t.w.plug("AT Translated Set 2 keyboard");
+        assert_eq!(t.admit_asking(CLIENT, FEATURE_POINTER), FEATURE_POINTER);
+        t.send(FromClient::Start);
+        t.pass(VIRTUAL_SETTLE);
+        assert!(t.w.grabbed(k), "{:?}", t.sent());
+        t.out.clear();
+        (t, k)
+    }
+
+    fn move_to(&mut self, tag: u32, x: u16, y: u16) {
+        self.send(FromClient::PointerMove { tag, x, y });
+    }
+
+    fn button(&mut self, tag: u32, button: PointerButton, press: bool) {
+        self.send(FromClient::PointerButton { tag, button, press });
+    }
+
+    /// The POINTED answers since last asked, as tag and outcome, with everything else dropped.
+    fn pointed(&mut self) -> Vec<(u32, u8)> {
+        self.sent()
+            .into_iter()
+            .filter_map(|m| match m {
+                ToClient::Pointed { tag, outcome } => Some((tag, outcome)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The pointer's reports on the virtual keyboard, as the (x, y) or the x alone each set.
+    fn pointer_frames(&self) -> Vec<Vec<(u16, i32)>> {
+        self.w
+            .frames()
+            .into_iter()
+            .filter(|f| {
+                f.iter()
+                    .all(|(kind, code, _)| *kind == EV_ABS && POINTER_ABS.contains(code))
+            })
+            .map(|f| {
+                f.into_iter()
+                    .map(|(_, code, value)| (code, value))
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn a_move_goes_out_as_one_report_of_both_axes() {
+    let (mut t, _k) = T::pointing();
+    t.move_to(1, 100, 200);
+    t.move_to(2, POINTER_MAX, 0);
+    assert_eq!(t.pointed(), vec![(1, POINTED_OUT), (2, POINTED_OUT)]);
+    assert_eq!(
+        t.pointer_frames(),
+        vec![
+            vec![(ABS_X, 100), (ABS_Y, 200)],
+            vec![(ABS_X, i32::from(POINTER_MAX)), (ABS_Y, 0)],
+        ]
+    );
+    // A move is no key: nothing is told the client but the answer, and nothing is held down.
+    assert!(t.w.emitted().is_empty());
+    assert!(t.keys().is_empty());
+}
+
+#[test]
+fn a_move_to_where_the_last_one_put_the_pointer_steps_aside_first() {
+    let (mut t, _k) = T::pointing();
+    // A new device has its axes at 0, which a move there would not change.
+    t.move_to(1, 0, 0);
+    t.move_to(2, 30, 40);
+    t.move_to(3, 30, 40);
+    t.move_to(4, POINTER_MAX, 5);
+    t.move_to(5, POINTER_MAX, 5);
+    assert!(t.pointed().iter().all(|(_, o)| *o == POINTED_OUT));
+    let max = i32::from(POINTER_MAX);
+    assert_eq!(
+        t.pointer_frames(),
+        vec![
+            vec![(ABS_X, 1)],
+            vec![(ABS_X, 0), (ABS_Y, 0)],
+            vec![(ABS_X, 30), (ABS_Y, 40)],
+            vec![(ABS_X, 31)],
+            vec![(ABS_X, 30), (ABS_Y, 40)],
+            vec![(ABS_X, max), (ABS_Y, 5)],
+            vec![(ABS_X, max - 1)],
+            vec![(ABS_X, max), (ABS_Y, 5)],
+        ]
+    );
+}
+
+#[test]
+fn clicks_go_out_on_the_virtual_keyboard_and_come_back_up() {
+    let (mut t, _k) = T::pointing();
+    t.button(1, PointerButton::Left, true);
+    assert_eq!(t.w.virtual_down(), [BTN_LEFT].into_iter().collect());
+    assert!(t.core.holding(), "a button down keeps the loop watched");
+    t.button(2, PointerButton::Left, false);
+    t.button(3, PointerButton::Right, true);
+    t.button(4, PointerButton::Right, false);
+    t.button(5, PointerButton::Middle, true);
+    t.button(6, PointerButton::Middle, false);
+    assert!(t.pointed().iter().all(|(_, o)| *o == POINTED_OUT));
+    assert_eq!(
+        t.w.emitted(),
+        vec![
+            (BTN_LEFT, 1),
+            (BTN_LEFT, 0),
+            (BTN_RIGHT, 1),
+            (BTN_RIGHT, 0),
+            (BTN_MIDDLE, 1),
+            (BTN_MIDDLE, 0),
+        ]
+    );
+    assert!(t.keys().is_empty(), "a click is never sent back as KEY");
+    assert!(t.w.virtual_down().is_empty());
+}
+
+#[test]
+fn a_button_goes_down_once_and_up_only_when_down() {
+    let (mut t, _k) = T::pointing();
+    t.button(1, PointerButton::Right, false);
+    t.button(2, PointerButton::Left, true);
+    t.button(3, PointerButton::Left, true);
+    t.button(4, PointerButton::Left, false);
+    t.button(5, PointerButton::Left, false);
+    assert_eq!(
+        t.pointed(),
+        vec![
+            (1, POINTED_NOT_DOWN),
+            (2, POINTED_OUT),
+            (3, POINTED_REFUSED_BUTTON),
+            (4, POINTED_OUT),
+            (5, POINTED_NOT_DOWN),
+        ]
+    );
+    assert_eq!(t.w.emitted(), vec![(BTN_LEFT, 1), (BTN_LEFT, 0)]);
+}
+
+#[test]
+fn the_pointer_is_refused_unless_the_helper_captures_for_the_client_in_front() {
+    let mut t = T::new();
+    let k = t.w.plug("keyboard");
+    t.admit_asking(CLIENT, FEATURE_POINTER);
+    t.move_to(1, 5, 5);
+    t.button(2, PointerButton::Left, true);
+    t.send(FromClient::Start);
+    t.move_to(3, 5, 5);
+    t.button(4, PointerButton::Left, true);
+    assert_eq!(
+        t.pointed(),
+        vec![
+            (1, POINTED_REFUSED_STATE),
+            (2, POINTED_REFUSED_STATE),
+            (3, POINTED_REFUSED_STATE),
+            (4, POINTED_REFUSED_STATE)
+        ],
+        "before START and while the virtual keyboard settles"
+    );
+    t.pass(VIRTUAL_SETTLE);
+    assert!(t.w.grabbed(k));
+    t.move_to(5, 5, 5);
+    t.button(6, PointerButton::Left, true);
+    t.button(7, PointerButton::Left, false);
+    assert_eq!(
+        t.pointed(),
+        vec![(5, POINTED_OUT), (6, POINTED_OUT), (7, POINTED_OUT)]
+    );
+    t.send(FromClient::Stop);
+    t.move_to(8, 6, 6);
+    t.button(9, PointerButton::Left, true);
+    assert_eq!(
+        t.pointed(),
+        vec![(8, POINTED_REFUSED_STATE), (9, POINTED_REFUSED_STATE)],
+        "after STOP"
+    );
+    t.send(FromClient::Start);
+    assert!(t.w.grabbed(k));
+    t.logind(front("c1", 1000));
+    t.move_to(10, 6, 6);
+    t.button(11, PointerButton::Right, true);
+    assert_eq!(
+        t.pointed(),
+        vec![(10, POINTED_REFUSED_STATE), (11, POINTED_REFUSED_STATE)],
+        "with another session in front"
+    );
+    assert_eq!(t.pointer_frames(), vec![vec![(ABS_X, 5), (ABS_Y, 5)]]);
+    assert_eq!(t.w.emitted(), vec![(BTN_LEFT, 1), (BTN_LEFT, 0)]);
+}
+
+#[test]
+fn a_button_held_is_released_whenever_the_helper_lets_go() {
+    // STOP.
+    let (mut t, _k) = T::pointing();
+    t.button(1, PointerButton::Left, true);
+    t.send(FromClient::Stop);
+    t.assert_let_go();
+    assert_eq!(t.w.emitted(), vec![(BTN_LEFT, 1), (BTN_LEFT, 0)]);
+    // Its release after that is of a button no longer down.
+    t.button(2, PointerButton::Left, false);
+    assert_eq!(t.pointed(), vec![(1, POINTED_OUT), (2, POINTED_NOT_DOWN)]);
+    // Once capturing again it goes down afresh.
+    t.send(FromClient::Start);
+    t.button(3, PointerButton::Left, true);
+    assert_eq!(t.pointed(), vec![(3, POINTED_OUT)]);
+
+    // The emergency chord, which the buttons never count toward.
+    let (mut t, k) = T::pointing();
+    t.button(1, PointerButton::Right, true);
+    t.press(k, KEY_BACKSPACE);
+    t.press(k, KEY_ESC);
+    t.press(k, KEY_ENTER);
+    assert!(t.sent().contains(&released(Released::Emergency)));
+    t.assert_let_go();
+
+    // The client going.
+    let (mut t, _k) = T::pointing();
+    t.button(1, PointerButton::Middle, true);
+    t.core.disconnected(CLIENT, t.now);
+    t.take();
+    t.assert_let_go();
+
+    // The session leaving the front.
+    let (mut t, _k) = T::pointing();
+    t.button(1, PointerButton::Left, true);
+    t.logind(front("c1", 1000));
+    t.assert_let_go();
+}
+
+#[test]
+fn a_click_goes_out_under_the_modifiers_the_user_holds_and_ahead_of_keys_waiting() {
+    let (mut t, k) = T::pointing();
+    t.press(k, KEY_LEFTSHIFT);
+    t.pass_last();
+    // A press still waiting for its verdict does not hold the click back.
+    t.press(k, KEY_A);
+    t.button(1, PointerButton::Left, true);
+    t.button(2, PointerButton::Left, false);
+    assert_eq!(
+        t.w.emitted(),
+        vec![(KEY_LEFTSHIFT, 1), (BTN_LEFT, 1), (BTN_LEFT, 0)]
+    );
+    t.pass_last();
+    assert_eq!(t.w.emitted().last(), Some(&(KEY_A, 1)));
+}
+
+#[test]
+fn no_click_while_the_kernels_sysrq_handler_may_be_active() {
+    let (mut t, k) = T::pointing();
+    t.press(k, KEY_LEFTALT);
+    t.pass_last();
+    t.press(k, KEY_SYSRQ);
+    t.pass_last();
+    t.release(k, KEY_SYSRQ);
+    t.button(1, PointerButton::Left, true);
+    // A move is no press, and goes.
+    t.move_to(2, 9, 9);
+    t.release(k, KEY_LEFTALT);
+    t.button(3, PointerButton::Left, true);
+    t.button(4, PointerButton::Left, false);
+    assert_eq!(
+        t.pointed(),
+        vec![
+            (1, POINTED_REFUSED_BUTTON),
+            (2, POINTED_OUT),
+            (3, POINTED_OUT),
+            (4, POINTED_OUT)
+        ]
+    );
+    let buttons: Vec<_> =
+        t.w.emitted()
+            .into_iter()
+            .filter(|e| e.0 == BTN_LEFT)
+            .collect();
+    assert_eq!(buttons, vec![(BTN_LEFT, 1), (BTN_LEFT, 0)]);
+}
+
+#[test]
+fn moves_and_clicks_that_come_too_fast_are_refused_but_a_release_never() {
+    let (mut t, _k) = T::pointing();
+    t.button(0, PointerButton::Left, true);
+    for i in 1..POINTER_BURST {
+        t.move_to(i, (i % 100) as u16, 1);
+    }
+    assert!(t.pointed().iter().all(|(_, o)| *o == POINTED_OUT));
+    t.move_to(1000, 7, 7);
+    t.button(1001, PointerButton::Right, true);
+    t.button(1002, PointerButton::Left, false);
+    assert_eq!(
+        t.pointed(),
+        vec![
+            (1000, POINTED_REFUSED_FULL),
+            (1001, POINTED_REFUSED_FULL),
+            (1002, POINTED_OUT)
+        ]
+    );
+    assert!(t.w.virtual_down().is_empty());
+    // The bucket fills again over time.
+    t.pass(Duration::from_secs(1) / POINTER_PER_SECOND * 2);
+    t.move_to(1003, 7, 7);
+    assert_eq!(t.pointed(), vec![(1003, POINTED_OUT)]);
+}
+
+#[test]
+fn the_pointer_without_the_feature_breaks_the_protocol() {
+    for m in [
+        FromClient::PointerMove { tag: 1, x: 1, y: 1 },
+        FromClient::PointerButton {
+            tag: 1,
+            button: PointerButton::Left,
+            press: true,
+        },
+    ] {
+        let mut t = T::new();
+        let k = t.w.plug("keyboard");
+        t.admit_asking(CLIENT, FEATURES_KNOWN & !FEATURE_POINTER);
+        t.send(FromClient::Start);
+        t.pass(VIRTUAL_SETTLE);
+        assert!(t.w.grabbed(k));
+        // Its type is unknown to the decoder of a client not granted the feature; the core holds
+        // to the rule too, past decoding.
+        t.core.client_said(m, t.now);
+        t.core.settle(t.now);
+        t.take();
+        assert_eq!(goodbye_reason(&t.sent()), Some(Goodbye::Malformed));
+        assert!(t.closed(CLIENT));
+        t.assert_let_go();
+        assert!(
+            t.w.emitted()
+                .iter()
+                .all(|(c, _)| !POINTER_BUTTONS.contains(c))
+        );
+    }
+}
+
+#[test]
+fn a_virtual_keyboard_that_fails_loses_the_button_and_the_pointers_place() {
+    let (mut t, _k) = T::pointing();
+    t.move_to(1, 3, 3);
+    t.button(2, PointerButton::Left, true);
+    t.w.fail_emit(true);
+    t.button(3, PointerButton::Left, false);
+    t.pass(ms(10));
+    t.assert_let_go();
+    t.w.fail_emit(false);
+    assert_eq!(
+        t.pointed(),
+        vec![(1, POINTED_OUT), (2, POINTED_OUT), (3, POINTED_LOST)]
+    );
+    // A new virtual keyboard starts at 0, and the pointer is not taken to be at 3, 3: the move
+    // there is one report, with no step aside.
+    t.send(FromClient::Start);
+    t.pass(VIRTUAL_SETTLE);
+    assert!(t.w.virtual_made() >= 2);
+    let before = t.pointer_frames().len();
+    t.move_to(4, 3, 3);
+    assert_eq!(t.pointed(), vec![(4, POINTED_OUT)]);
+    let frames = t.pointer_frames();
+    assert_eq!(frames.len(), before + 1);
+    assert_eq!(frames.last(), Some(&vec![(ABS_X, 3), (ABS_Y, 3)]));
+}
+
+#[test]
+fn the_pointers_messages_from_a_client_not_granted_it_are_of_an_unknown_type() {
+    let mut t = T::new();
+    t.admit_asking(CLIENT, FEATURE_TYPING);
+    t.move_to(1, 1, 1);
+    let sent = t.sent();
+    assert_eq!(goodbye_reason(&sent), Some(Goodbye::Malformed), "{sent:?}");
+    assert!(t.closed(CLIENT));
+}
