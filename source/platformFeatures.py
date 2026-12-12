@@ -27,6 +27,9 @@ class Feature(Enum):
 	#: Clicking and locking the mouse buttons where the pointer is, which in a Wayland session linda-keyd
 	#: does once it has granted NVDA the pointer.
 	POINTER_BUTTONS = auto()
+	#: Moving the pointer to the navigator object and the navigator object to the pointer, which in a
+	#: Wayland session needs Linda's GNOME Shell extension to say where windows and the pointer are.
+	POINTER_PLACE = auto()
 
 
 # These work through the X server, which in a Wayland session is Xwayland, if there is one: it sees
@@ -45,8 +48,9 @@ UNAVAILABLE_MESSAGE = WAYLAND_UNAVAILABLE_MESSAGE
 _UNSUPPORTED: frozenset[Feature] = _WAYLAND_UNSUPPORTED if displayServer.saysWayland() else frozenset()
 #: Features a Wayland session has only while something provides them, which their commands ask as they
 #: run: the buttons, which linda-keyd presses on its virtual keyboard once it has granted NVDA the pointer,
-#: and which may come and go with the helper.
-_WAYLAND_AT_RUN_TIME: frozenset[Feature] = frozenset({Feature.POINTER_BUTTONS})
+#: and which may come and go with the helper; and the moves between the pointer and the navigator object,
+#: which need Linda's GNOME Shell extension, which may be enabled or disabled at any time.
+_WAYLAND_AT_RUN_TIME: frozenset[Feature] = frozenset({Feature.POINTER_BUTTONS, Feature.POINTER_PLACE})
 _AT_RUN_TIME: frozenset[Feature] = _WAYLAND_AT_RUN_TIME if displayServer.saysWayland() else frozenset()
 
 
@@ -63,11 +67,24 @@ def isAvailableNow(feature: Feature) -> bool:
 		from linuxPlatform import pointer
 
 		return pointer.canSend()
+	if feature is Feature.POINTER_PLACE and feature in _AT_RUN_TIME:
+		from linuxPlatform import shellWindows
+
+		return shellWindows.isAvailable()
 	return True
+
+
+#: Said by the moves between the pointer and the navigator object in a GNOME Wayland session without
+#: Linda's GNOME Shell extension.
+GNOME_EXTENSION_MESSAGE = (
+	"Not available in this Wayland session: Linda's GNOME Shell extension is not installed or not enabled."
+)
 
 
 def unavailableMessage(feature: Feature) -> str:
 	"""What a command of feature says when it runs where the feature is unsupported."""
+	if feature is Feature.POINTER_PLACE and feature in _AT_RUN_TIME and displayServer.compositor() == "gnome":
+		return GNOME_EXTENSION_MESSAGE
 	return WAYLAND_UNAVAILABLE_MESSAGE
 
 
