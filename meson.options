@@ -1,5 +1,7 @@
 option('program', type: 'boolean', value: true,
   description: 'Install the program; false builds and installs only the three native libraries and the key capture helper')
+option('python', type: 'string', value: '',
+  description: 'The Python 3.13 interpreter, by name or path, that the build probes and the installed linda command runs; empty takes python3 from PATH')
 option('prebuilt_libraries', type: 'string', value: '',
   description: 'Prebuilt libnvdaVbuf.so, libpwsink.so and libbre_vbuf.so, installed instead of building them')
 option('prebuilt_helpers', type: 'string', value: '',

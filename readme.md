@@ -555,7 +555,8 @@ When you report a problem, say which distribution and desktop you use and attach
 
 `nix build` builds the package. `nix develop` provides the development dependencies. You can also
 use your distribution's development tools and a Python 3.13 environment. Activate that environment
-before `meson setup` so Meson selects its interpreter. For testing with uv, include the `linux-tests`
+before `meson setup` so Meson selects its interpreter, or name it with `-Dpython=PATH`; the installed
+`linda` command runs the same interpreter. For testing with uv, include the `linux-tests`
 and `unit-tests` dependency groups.
 
 After configuring a build directory, these commands build Linda, launch it, and run the named test groups.
@@ -581,7 +582,11 @@ tests that take real keyboards run in the flake's virtual machines.
 The package itself is built by a Meson build, which a distribution can use too.
 `meson setup`, `meson compile` and `meson install` install the `linda` command, NVDA's Python tree under `share/linda`, the three native libraries under `lib/linda` and linda-keyd under `libexec/linda`, a desktop entry, the software centre's metadata, manual pages and the licence.
 With the option `keyd_service` it also installs what runs linda-keyd as a system service: its systemd unit, its system user, the loading of the uinput module and its polkit action.
-The build needs Python 3.13 with the modules Linda imports, cargo, a C++ compiler, PipeWire, AT-SPI, ICU and liblouis, and the Unicode CLDR's annotations, as Debian's unicode-cldr-core, Fedora's cldr-emoji-annotation or Arch's unicode-cldr installs them.
+The build needs Python 3.13 with the modules Linda imports, cargo, a C++ compiler, PipeWire, AT-SPI, ICU and liblouis 3.35.0 or newer with the Python bindings of the same release, and the Unicode CLDR's annotations, as Debian's unicode-cldr-core, Fedora's cldr-emoji-annotation or Arch's unicode-cldr installs them.
+`meson setup` names each module the interpreter lacks.
+It warns, without stopping, when BRLTTY's Python bindings (`brlapi`) or MathCAT (`libmathcat_py`) are missing: without them there are no BRLTTY braille displays and no MathCAT math.
+A distribution's `brlapi` and `louis` modules are built for its default Python, so where that is not 3.13 they have to be built again for the interpreter Linda runs: `brlapi` from BRLTTY's `Bindings/Python`, and `louis` from liblouis's `python` directory.
+[nix/mathcat.nix](./nix/mathcat.nix) shows how MathCAT and its rules are built and laid out.
 It generates NVDA's CLDR symbol dictionaries from them, or, with the option `cldr_data` naming a copy of NV Access's nvda-cldr data, copies the ones NVDA ships.
 Without other options it speaks with the distribution's own eSpeak NG, which has not been tested yet; the flake uses the eSpeak NG that NVDA pins.
 `meson.options` lists every option.

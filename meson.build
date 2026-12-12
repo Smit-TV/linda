@@ -24,7 +24,18 @@ libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 helper = 'linda-keyd'
 
 if get_option('program')
-  python = pymod.find_installation('python3')
+  # The interpreter the build runs and probes is the one the installed command starts, so that the
+  # modules found here are the ones Linda imports.
+  python_name = get_option('python')
+  # Meson stops with an OSError on a path that is not there, before it can say which option was wrong.
+  if python_name.contains('/') and not fs.is_file(python_name)
+    error('-Dpython names @0@, which is not a Python interpreter'.format(python_name))
+  endif
+  python = pymod.find_installation(python_name == '' ? 'python3' : python_name, required: false)
+  if not python.found()
+    error(python_name == '' ? 'No python3 was found on PATH; name Python 3.13 with -Dpython'
+      : '-Dpython names @0@, which is not a Python interpreter'.format(python_name))
+  endif
   if not python.language_version().version_compare('>=3.13')
     error('Linda requires Python 3.13 or newer; @0@ is Python @1@'.format(
       python.full_path(), python.language_version(),
@@ -198,7 +209,11 @@ if get_option('program')
   # What it imports where it is there, and does without where it is not: pywayland reads the keymap a
   # Wayland compositor gives its clients, and without it a Wayland session's keys are read in the layout
   # the desktop's settings name.
-  optional_modules = ['pywayland']
+  optional_modules = {
+    'pywayland': 'in a Wayland session keys are read in the layout the desktop\'s settings name, not in the keymap the compositor compiled',
+    'brlapi': 'braille displays driven by BRLTTY are not available; BRLTTY\'s Python bindings must be built for this interpreter',
+    'libmathcat_py': 'math is not read with MathCAT; nix/mathcat.nix shows how to build MathCATForPython and its rules',
+  }
   module_probe = '''
 import importlib
 import sys
@@ -225,14 +240,30 @@ print("; ".join(missing))
   if probe.stdout().strip() != ''
     error('@0@ lacks @1@'.format(python.full_path(), probe.stdout().strip()))
   endif
-  optional_probe = run_command(python, '-c', module_probe, ' '.join(optional_modules), '', check: true)
-  if optional_probe.stdout().strip() != ''
-    warning('@0@ lacks @1@, so in a Wayland session keys are read in the layout the desktop\'s settings name, not in the keymap the compositor compiled'.format(python.full_path(), optional_probe.stdout().strip()))
+  foreach name, without : optional_modules
+    optional_probe = run_command(python, '-c', module_probe, name, '', check: true)
+    if optional_probe.stdout().strip() != ''
+      warning('@0@ lacks @1@, so @2@'.format(python.full_path(), optional_probe.stdout().strip(), without))
+    endif
+  endforeach
+
+  # NVDA's braille reads each table's language through louis.getTableInfo, which the Python bindings
+  # have, with the lou_free* functions it calls, from liblouis 3.35.0.
+  louis_minimum = '3.35.0'
+  louis_probe = run_command(python, '-c', '''
+import louis
+
+print("ok" if hasattr(louis, "getTableInfo") and hasattr(louis.liblouis, "lou_freeTableInfo") else louis.version())
+''', check: true)
+  if louis_probe.stdout().strip() != 'ok'
+    error('@0@\'s louis module, for liblouis @1@, lacks getTableInfo, which braille needs; install liblouis @2@ or newer with the Python bindings of the same release'.format(
+      python.full_path(), louis_probe.stdout().strip(), louis_minimum,
+    ))
   endif
 
   dependency('atspi-2')
   icu = dependency('icu-uc')
-  louis = dependency('liblouis')
+  louis = dependency('liblouis', version: '>=' + louis_minimum)
   msgfmt = find_program('msgfmt')
 
   # NVDA's CLDR dictionaries: copied from nvda-cldr's generated tree, as NVDA ships them, or generated
@@ -439,7 +470,7 @@ print("; ".join(missing))
   configure_file(
     input: 'linux/launcher.in',
     output: 'linda',
-    configuration: {'PYTHON': fs.read('linux/installed-python').strip(), 'APPDIR': appdir},
+    configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir},
     install: true,
     install_dir: get_option('bindir'),
     install_mode: 'rwxr-xr-x',
