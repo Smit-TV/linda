@@ -1378,7 +1378,29 @@ class GlobalCommands(ScriptableObject):
 			x = left + (width // 2)
 			y = top + (height // 2)
 
+		from linuxPlatform import displayServer, pointer
+
+		# In a Wayland session positions are each window's own, and linda-keyd must move the pointer.
+		if not pointer.canSend():
+			ui.message(platformFeatures.unavailableMessage(Feature.POINTER_BUTTONS))
+			return
+		try:
+			x, y = pointer.navigatorScreenPoint(
+				reviewPosition.obj if reviewPositionStartPoint else api.getNavigatorObject(),
+				x,
+				y,
+			)
+		except LookupError:
+			log.debugWarning("Finding the navigator object's window on the screen", exc_info=True)
+			# Translators: Reported when the object has no location for the mouse to move to it.
+			ui.message(_("Object has no location"))
+			return
 		winUser.setCursorPos(x, y)
+		if displayServer.isWayland():
+			# NVDA does not follow the pointer there, and finds no object from a place on the screen: the
+			# mouse object is the navigator object the pointer was put on.
+			api.setMouseObject(api.getNavigatorObject())
+			return
 		mouseHandler.executeMouseMoveEvent(x, y)
 
 	@script(
@@ -5265,8 +5287,8 @@ platformFeatures.hideUnsupportedScripts(
 		"mouseScrollDown": Feature.POINTER,
 		"mouseScrollLeft": Feature.POINTER,
 		"mouseScrollRight": Feature.POINTER,
-		"moveMouseToNavigatorObject": Feature.POINTER,
-		"moveNavigatorObjectToMouse": Feature.POINTER,
+		"moveMouseToNavigatorObject": Feature.POINTER_PLACE,
+		"moveNavigatorObjectToMouse": Feature.POINTER_PLACE,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
 		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,
 		"toggleMouseTextResolution": Feature.MOUSE_TRACKING,

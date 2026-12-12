@@ -409,14 +409,13 @@ def refreshMouseObject() -> None:
 	On Windows it is the one the last mouse move found, which is stale while mouse tracking is off,
 	as moves are then not followed; asked for, it is better found where the pointer is.
 
-	In a Wayland session NVDA cannot learn where the pointer is, and says so."""
+	In a Wayland session only Linda's GNOME Shell extension can say where the pointer is, and over which
+	window; without it NVDA says why it cannot."""
 	import api
-	import platformFeatures
-	import ui
 	from logHandler import log
 
 	if displayServer.isWayland():
-		ui.message(platformFeatures.unavailableMessage(platformFeatures.Feature.POINTER))
+		_refreshMouseObjectFromShell()
 		return
 	try:
 		x, y = position()
@@ -432,6 +431,68 @@ def refreshMouseObject() -> None:
 		obj = obj.parent
 	if obj:
 		api.setMouseObject(obj)
+
+
+def _refreshMouseObjectFromShell() -> None:
+	"""refreshMouseObject in a Wayland session: the pointer's place and the window under it, from Linda's
+	GNOME Shell extension, and the object at that point in the window, from AT-SPI."""
+	import api
+	import platformFeatures
+	import ui
+	from logHandler import log
+
+	from linuxPlatform import shellWindows
+	from linuxPlatform.atspi import handler
+
+	feature = platformFeatures.Feature.POINTER_PLACE
+	if not platformFeatures.isAvailableNow(feature):
+		ui.message(platformFeatures.unavailableMessage(feature))
+		return
+	try:
+		x, y = shellWindows.pointer()
+		found = shellWindows.windowPoint(x, y)
+	except shellWindows.NotAvailable:
+		shellWindows.forget()
+		ui.message(platformFeatures.unavailableMessage(feature))
+		return
+	# Whatever the application under the pointer raises: the mouse object stays as it was.
+	except Exception:  # noqa: BLE001
+		log.debugWarning("Finding the window under the pointer", exc_info=True)
+		return
+	if found is None:
+		return
+	topLevel, windowX, windowY = found
+	node = handler._hitTest([topLevel], None, windowX, windowY)
+	if node is None:
+		return
+	obj = handler.getObject(node)
+	while obj and obj.beTransparentToMouse:
+		obj = obj.parent
+	if obj:
+		api.setMouseObject(obj)
+
+
+def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
+	"""The place on the screen of x, y in obj's space: in a Wayland session that of the window obj is in,
+	found through Linda's GNOME Shell extension, and on X the screen's own.
+
+	:raise LookupError: obj is in no window GNOME Shell has, or has no place on the screen.
+	"""
+	if not displayServer.isWayland():
+		return x, y
+	from linuxPlatform import shellWindows
+
+	# A browse mode document's positions are those of the document it renders.
+	obj = getattr(obj, "rootNVDAObject", obj)
+	node = getattr(obj, "node", None)
+	if node is None:
+		# Not an AT-SPI object, such as a Wine program's under Xwayland: its place is the screen's.
+		return x, y
+	try:
+		return shellWindows.screenPoint(node, x, y)
+	except shellWindows.NotAvailable as e:
+		shellWindows.forget()
+		raise LookupError(str(e)) from None
 
 
 class Watcher:
