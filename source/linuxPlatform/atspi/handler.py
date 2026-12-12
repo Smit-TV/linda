@@ -1162,18 +1162,50 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 			uppermostFirst = False
 		if uppermostFirst:
 			node = _uppermostDescendantAt(c, top, x, y)
+		try:
+			lookInside = c.toolkit(top).lower() not in (GECKO_TOOLKIT, CHROMIUM_TOOLKIT)
+		except NodeGone:
+			lookInside = False
 		for _ in range(64):
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
 				# Telegram's Qt answers with the bare viewport inside its message field too.
 				if uppermostFirst and deeper is not None and _isBareCover(c, deeper):
 					deeper = None
+				if (deeper is None or deeper == node) and lookInside:
+					deeper = _shownGrandchildAt(c, node, x, y)
 			except NodeGone:
 				deeper = None
 			if deeper is None or deeper == node:
 				break
 			node = deeper
 		return node
+	return None
+
+
+def _shownGrandchildAt(c, node: Node, x: int, y: int) -> Node | None:
+	"""A shown grandchild of node holding x, y, the uppermost first, where the toolkit found no child
+	there: GTK 3 gives each page tab of a notebook the extents of its tab alone, and the page it holds
+	elsewhere, so GNOME Terminal's notebook answered nothing for a point of its terminal."""
+	for child in reversed(c.children(node)[:MAX_POINT_CHILDREN]):
+		try:
+			if "showing" not in c.states(child):
+				continue
+			grandchildren = c.children(child)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			continue
+		for grandchild in reversed(grandchildren):
+			try:
+				extents = c.extents(grandchild)
+				if not extents or not (
+					extents[0] <= x < extents[0] + extents[2] and extents[1] <= y < extents[1] + extents[3]
+				):
+					continue
+				if "showing" not in c.states(grandchild) or _isBareCover(c, grandchild):
+					continue
+			except NodeGone:
+				continue
+			return grandchild
 	return None
 
 

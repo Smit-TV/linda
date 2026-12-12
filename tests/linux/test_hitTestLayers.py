@@ -107,6 +107,20 @@ result["field"] = repr(handler._hitTest([top], None, 1200, 1148))
 layer.shown = True
 client.toolkitName = "gtk"
 result["otherToolkit"] = repr(handler._hitTest([top], None, 1005, 678))
+
+# GNOME Terminal's notebook as GTK 3 gave it: each page tab has its tab's extents alone, and holds its
+# page, shown for the current tab only, elsewhere.
+terminal = Node("Terminal", (0, 37, 1903, 1163), role="terminal")
+pages = [
+	Node("", (0, 37, 1920, 1163), [Node("Terminal", (0, 37, 1903, 1163), role="terminal")], shown=False),
+	Node("", (0, 37, 1920, 1163), [terminal]),
+]
+tabs = [Node("tab 1", (181, 7, 271, 20), [pages[0]]), Node("tab 2", (835, 7, 228, 20), [pages[1]])]
+notebook = Node("notebook", (0, 0, 1920, 1200), tabs, role="page tab list")
+gnomeTerminal = Node("GNOME Terminal", (0, 0, 1920, 1200), [Node("", (0, 0, 1920, 1200), [notebook])])
+found = handler._hitTest([gnomeTerminal], None, 300, 100)
+result["terminal"] = [repr(found), found is terminal]
+result["tab"] = repr(handler._hitTest([gnomeTerminal], None, 200, 10))
 """
 
 
@@ -127,3 +141,6 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	assert value["field"] == "Write a message..."
 	# Other toolkits are asked as before.
 	assert value["otherToolkit"] == "chat message"
+	# Where GTK finds no tab of the notebook at the point, the shown page holding it is looked in.
+	assert value["terminal"] == ["Terminal", True]
+	assert value["tab"] == "tab 1"
