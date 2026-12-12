@@ -8,6 +8,7 @@ The menus, settings panels, and commands ask here before offering features that
 depend on X11 and cannot work in a Wayland session.
 """
 
+import functools
 from enum import Enum, auto
 
 from linuxPlatform import displayServer
@@ -21,6 +22,9 @@ class Feature(Enum):
 	POINTER = auto()
 	#: Following the pointer as it moves, and the audio coordinates it plays.
 	MOUSE_TRACKING = auto()
+	#: Clicking and locking the mouse buttons where the pointer is, which in a Wayland session linda-keyd
+	#: does once it has granted NVDA the pointer.
+	POINTER_BUTTONS = auto()
 
 
 # These work through the X server, which in a Wayland session is Xwayland, if there is one: it sees
@@ -37,10 +41,27 @@ _WAYLAND_UNSUPPORTED: frozenset[Feature] = frozenset(
 WAYLAND_UNAVAILABLE_MESSAGE = "Not available in this Wayland session."
 UNAVAILABLE_MESSAGE = WAYLAND_UNAVAILABLE_MESSAGE
 _UNSUPPORTED: frozenset[Feature] = _WAYLAND_UNSUPPORTED if displayServer.saysWayland() else frozenset()
+#: Features a Wayland session has only while something provides them, which their commands ask as they
+#: run: the buttons, which linda-keyd presses on its virtual keyboard once it has granted NVDA the pointer,
+#: and which may come and go with the helper.
+_WAYLAND_AT_RUN_TIME: frozenset[Feature] = frozenset({Feature.POINTER_BUTTONS})
+_AT_RUN_TIME: frozenset[Feature] = _WAYLAND_AT_RUN_TIME if displayServer.saysWayland() else frozenset()
 
 
 def isSupported(feature: Feature) -> bool:
 	return feature not in _UNSUPPORTED
+
+
+def isAvailableNow(feature: Feature) -> bool:
+	"""Whether a supported feature works at this moment: one this session has only while something
+	provides it is asked about now."""
+	if not isSupported(feature):
+		return False
+	if feature is Feature.POINTER_BUTTONS and feature in _AT_RUN_TIME:
+		from linuxPlatform import pointer
+
+		return pointer.canSend()
+	return True
 
 
 def unavailableMessage(feature: Feature) -> str:
@@ -64,6 +85,11 @@ def hideUnsupportedScripts(
 	:param keepGestures: Features whose scripts keep the class's own gestures, so that a key a person
 		knows for one says why nothing happens rather than reaching the application.
 	"""
+	for name, feature in features.items():
+		if feature in _AT_RUN_TIME:
+			script = vars(cls).get(f"script_{name}")
+			if script is not None:
+				setattr(cls, f"script_{name}", _checkedScript(script, feature))
 	unsupported = {name: feature for name, feature in features.items() if not isSupported(feature)}
 	for category, feature in (categoryFeatures or {}).items():
 		if not isSupported(feature):
@@ -83,6 +109,22 @@ def hideUnsupportedScripts(
 		del gestures[gesture]
 	for name, feature in unsupported.items():
 		setattr(cls, f"script_{name}", _unavailableScript(name, feature))
+
+
+def _checkedScript(script, feature: Feature):
+	"""The script, which first asks whether its feature works now, and says why nothing happens when it
+	does not. It keeps the script's description, category and gestures, which are its attributes."""
+
+	@functools.wraps(script)
+	def checked(self, gesture) -> None:
+		if not isAvailableNow(feature):
+			import ui
+
+			ui.message(unavailableMessage(feature))
+			return
+		return script(self, gesture)
+
+	return checked
 
 
 def _unavailableScript(name: str, feature: Feature | None = None):

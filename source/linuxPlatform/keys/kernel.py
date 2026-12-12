@@ -569,6 +569,13 @@ class KernelKeySource:
 		#: Whether Num Lock was on before a numpad key was typed under the other state, until it is put
 		#: back as the last such key is released.
 		self._numLockBefore: bool | None = None
+		#: The pointer, with FEATURE_POINTER, on the thread that answers keys: the last POINTER_ message's
+		#: tag, and the button and whether it was a press of each POINTER_BUTTON not yet answered.
+		self._pointTag = 0
+		self._pointing: dict[int, tuple[int, bool]] = {}
+		#: The POINTER_ buttons pressed and not released, as far as NVDA knows, replaced whole, as
+		#: isPointerButtonDown reads it from other threads.
+		self._pointerDown: frozenset[int] = frozenset()
 
 	def start(
 		self,
@@ -883,6 +890,71 @@ class KernelKeySource:
 			and bool(self._welcome.features & keydClient.FEATURE_TYPING)
 			and not self._lost
 		)
+
+	# The pointer, through the helper's virtual keyboard, where no program may move it, as in a Wayland
+	# session.
+
+	@property
+	def canPoint(self) -> bool:
+		"""Whether pointer moves and clicks go out on the helper's virtual keyboard: once the helper
+		granted FEATURE_POINTER, while this source has it."""
+		return (
+			bool(self._welcome.features & keydClient.FEATURE_POINTER)
+			and not self._lost
+			and not self._stopping
+		)
+
+	def pointerMove(self, x: int, y: int) -> None:
+		"""Move the pointer to x and y, each 0 to keydClient.POINTER_MAX across the whole desktop."""
+		if self.canPoint:
+			self._post(lambda: self._point(keydClient.pointerMove(self._nextPointTag(), x, y)))
+
+	def pointerButton(self, button: int, down: bool) -> None:
+		"""Press or release a pointer button: keydClient.POINTER_LEFT, POINTER_RIGHT or POINTER_MIDDLE."""
+		if not self.canPoint:
+			return
+		pressed = set(self._pointerDown)
+		if down:
+			pressed.add(button)
+		else:
+			pressed.discard(button)
+		self._pointerDown = frozenset(pressed)
+		self._post(lambda: self._pointButton(button, down))
+
+	def isPointerButtonDown(self, button: int) -> bool:
+		"""Whether NVDA pressed this pointer button and has not released it, as far as it knows: the
+		helper releases every button as it lets go."""
+		return button in self._pointerDown
+
+	def _nextPointTag(self) -> int:
+		self._pointTag = self._pointTag % 0xFFFFFFFF + 1
+		return self._pointTag
+
+	def _pointButton(self, button: int, down: bool) -> None:
+		tag = self._nextPointTag()
+		if self._point(keydClient.pointerButton(tag, button, down)):
+			self._pointing[tag] = (button, down)
+		elif down:
+			self._pointerDown = self._pointerDown - {button}
+
+	def _point(self, message: bytes) -> bool:
+		if not self.canPoint:
+			return False
+		return self._send(message)
+
+	def _onPointed(self, message: keydClient.Pointed) -> None:
+		sent = self._pointing.pop(message.tag, None)
+		if message.outcome == keydClient.POINTED_OUT:
+			return
+		if sent is not None and sent[1]:
+			self._pointerDown = self._pointerDown - {sent[0]}
+		why = keydClient.POINTED_NAMES.get(message.outcome, f"had outcome {message.outcome}")
+		log.debug(f"A pointer move or click NVDA sent through linda-keyd {why}")
+
+	def _forgetPointer(self) -> None:
+		"""The helper released every button, as it does whenever it lets go."""
+		self._pointing.clear()
+		self._pointerDown = frozenset()
 
 	def _currentLockKeys(self) -> dict[int, int]:
 		if self._environment is not None:
@@ -1685,6 +1757,8 @@ class KernelKeySource:
 				)
 				if self._environment is not None:
 					self._tell(self._environment.noteVirtual, status)
+			case keydClient.Pointed():
+				self._onPointed(message)
 			case keydClient.ControllerInput():
 				if self._onControllerInput is not None:
 					try:
@@ -1700,6 +1774,7 @@ class KernelKeySource:
 		self._holding = False
 		emergency = reason == keydClient.RELEASED_EMERGENCY
 		self._releaseAll(dropUndecided=emergency)
+		self._forgetPointer()
 		if reason in (keydClient.RELEASED_BACKGROUND, keydClient.RELEASED_SESSION_UNKNOWN):
 			# It captures again by itself once this session is in front again, before which no key of
 			# this session's comes anywhere, or once logind says which session is; meanwhile the keys
@@ -1715,6 +1790,7 @@ class KernelKeySource:
 		if self._lost:
 			return
 		self._releaseAll()
+		self._forgetPointer()
 		self._lost = True
 		self._holding = False
 		self._virtualReady = False

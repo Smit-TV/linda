@@ -1,4 +1,5 @@
-"""The pointer on the X display: what winUser's mouse functions do on Windows, done through XTEST.
+"""The pointer: what winUser's mouse functions do on Windows, done through XTEST on the X display, and
+through linda-keyd in a Wayland session.
 
 Clicks, button locks, wheel turns and moves are sent as XTEST's pointer device sends them, so an
 application has them at the pointer as from a mouse, and the pointer mapping applies to them as it
@@ -8,6 +9,14 @@ connection of their own, never the key source's, whose thread must answer keys w
 Every event sent here is remembered until its echo comes back to the watcher, which tells NVDA's
 own events from those of other programs that send through XTEST too, as the Windows hook tells
 them by NVDA's flag on its own.
+
+In a Wayland session no program may move the pointer or click, and Xwayland's pointer reaches only
+its own programs. There moves and the three buttons go out on linda-keyd's virtual keyboard, which is
+an absolute pointer too, once the helper has granted NVDA FEATURE_POINTER: the compositor maps its
+axes, 0 to keydClient.POINTER_MAX, onto the whole desktop, the bounding box of every monitor in the
+desktop's logical pixels, which is what wx's displays give. Where the pointer is cannot be learnt
+there, so position() and a relative move know only where NVDA last put it; the wheel and the extra
+buttons are not sent.
 """
 
 import os
@@ -19,6 +28,7 @@ from collections import deque
 from collections.abc import Callable
 
 from linuxPlatform import NoLinuxImplementation, displayServer
+from linuxPlatform.keys import keydClient
 
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -59,8 +69,15 @@ WM_MOUSEMOVE = 0x0200
 #: X button: the messages for its press and release.
 BUTTON_MESSAGES = {1: (0x0201, 0x0202), 3: (0x0204, 0x0205)}
 
+#: linda-keyd's button behind each X button mouse_event presses.
+HELPER_BUTTONS = {1: keydClient.POINTER_LEFT, 3: keydClient.POINTER_RIGHT, 2: keydClient.POINTER_MIDDLE}
+#: The number of steps of linda-keyd's axes, as of MOUSEEVENTF_ABSOLUTE's.
+HELPER_RANGE = keydClient.POINTER_MAX + 1
+
 _lock = threading.Lock()
 _display = None
+#: Where NVDA last put the pointer through linda-keyd, on the screen, which a relative move goes from.
+_helperAt: tuple[int, int] | None = None
 #: (deadline, kind, detail) of each event sent here whose echo has not come: kind "button" with the X
 #: button pressed or released, or "motion".
 _echoes: deque[tuple[float, str, int]] = deque()
@@ -102,6 +119,110 @@ def close() -> None:
 			_display = None
 
 
+def _helper():
+	"""The key source that moves the pointer through linda-keyd in a Wayland session, or None."""
+	if not displayServer.isWayland():
+		return None
+	from linuxPlatform import inputHook
+
+	return inputHook.pointerSource()
+
+
+def _requireHelper():
+	source = _helper()
+	if source is None:
+		raise NoLinuxImplementation(
+			"the mouse pointer", "this is a Wayland session, and linda-keyd does not move the pointer here"
+		)
+	return source
+
+
+def canSend() -> bool:
+	"""Whether a move or click sent here reaches the programs: on the X display, or in a Wayland session
+	through linda-keyd once it has granted the pointer."""
+	if displayServer.isWayland():
+		return _helper() is not None
+	return isAvailable()
+
+
+def desktopBounds() -> tuple[int, int, int, int]:
+	"""The bounding box of every monitor, as left, top, width and height in the desktop's logical pixels:
+	what a compositor maps an absolute pointer onto."""
+	import wx
+
+	if wx.GetApp() is None:
+		raise NoLinuxImplementation("the mouse pointer", "there is no wx application to ask the monitors of")
+	rects = [wx.Display(i).GetGeometry() for i in range(wx.Display.GetCount())]
+	if not rects:
+		width, height = wx.GetDisplaySize()
+		return 0, 0, width, height
+	left = min(r.x for r in rects)
+	top = min(r.y for r in rects)
+	right = max(r.x + r.width for r in rects)
+	bottom = max(r.y + r.height for r in rects)
+	return left, top, right - left, bottom - top
+
+
+def toHelperRange(x: int, y: int, bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+	"""The place on linda-keyd's axes of the pixel x, y on the screen: its middle, so that the compositor,
+	which takes value * size / HELPER_RANGE, lands inside it. A pixel off the desktop is its edge."""
+	left, top, width, height = bounds
+
+	def axis(value: int, start: int, size: int) -> int:
+		size = max(size, 1)
+		pixel = min(max(int(value) - start, 0), size - 1)
+		return min((2 * pixel + 1) * HELPER_RANGE // (2 * size), keydClient.POINTER_MAX)
+
+	return axis(x, left, width), axis(y, top, height)
+
+
+def fromHelperRange(x: int, y: int, bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+	"""The pixel on the screen of a place on linda-keyd's axes, as the compositor maps it."""
+	left, top, width, height = bounds
+	return left + x * width // HELPER_RANGE, top + y * height // HELPER_RANGE
+
+
+def _helperMove(source, x: int, y: int, bounds: tuple[int, int, int, int]) -> None:
+	"""Put the pointer at the pixel x, y; call with _lock held."""
+	global _helperAt
+	helperX, helperY = toHelperRange(x, y, bounds)
+	source.pointerMove(helperX, helperY)
+	_helperAt = fromHelperRange(helperX, helperY, bounds)
+
+
+def _helperMouseEvent(flags: int, dx: int, dy: int, data: int) -> None:
+	"""What user32.mouse_event does, through linda-keyd: the move, then each button in Windows' order."""
+	global _helperAt
+	source = _requireHelper()
+	with _lock:
+		if flags & MOUSEEVENTF_MOVE:
+			bounds = desktopBounds()
+			if flags & MOUSEEVENTF_ABSOLUTE:
+				x = min(max(int(dx), 0), keydClient.POINTER_MAX)
+				y = min(max(int(dy), 0), keydClient.POINTER_MAX)
+				source.pointerMove(x, y)
+				_helperAt = fromHelperRange(x, y, bounds)
+			elif dx or dy:
+				if _helperAt is None:
+					# Where the user's own mouse left the pointer cannot be learnt here.
+					from logHandler import log
+
+					log.debugWarning(
+						"A relative pointer move before NVDA put the pointer anywhere is not sent"
+					)
+				else:
+					_helperMove(source, _helperAt[0] + dx, _helperAt[1] + dy, bounds)
+		for downFlag, upFlag, button in BUTTON_FLAGS:
+			if flags & downFlag:
+				source.pointerButton(HELPER_BUTTONS[button], True)
+			if flags & upFlag:
+				source.pointerButton(HELPER_BUTTONS[button], False)
+	if flags & (MOUSEEVENTF_XDOWN | MOUSEEVENTF_XUP | MOUSEEVENTF_WHEEL | MOUSEEVENTF_HWHEEL):
+		raise NoLinuxImplementation(
+			"the mouse wheel and extra buttons", "linda-keyd sends no wheel turn or extra button"
+		)
+
+
 def _expectEcho(kind: str, detail: int = 0) -> None:
 	with _echoLock:
 		_echoes.append((time.monotonic() + ECHO_WAIT, kind, detail))
@@ -129,7 +250,11 @@ def _button(connection, button: int, down: bool) -> None:
 
 
 def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) -> None:
-	"""Do what user32.mouse_event does with these arguments, at the pointer on the X display."""
+	"""Do what user32.mouse_event does with these arguments, at the pointer on the X display, or in a
+	Wayland session through linda-keyd."""
+	if displayServer.isWayland():
+		_helperMouseEvent(flags, dx, dy, data)
+		return
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -170,6 +295,11 @@ def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) 
 def moveTo(x: int, y: int) -> None:
 	"""Move the pointer to (x, y) on the screen, as SetPhysicalCursorPos does, and as a mouse moves it,
 	so that applications hear it come."""
+	if displayServer.isWayland():
+		source = _requireHelper()
+		with _lock:
+			_helperMove(source, x, y, desktopBounds())
+		return
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -181,7 +311,12 @@ def moveTo(x: int, y: int) -> None:
 
 
 def position() -> tuple[int, int]:
-	"""Where the pointer is on the screen."""
+	"""Where the pointer is on the screen.
+
+	In a Wayland session, where NVDA last put it through linda-keyd, which is all that can be known
+	there: the user's own mouse may have moved it since."""
+	if displayServer.isWayland() and _helperAt is not None and _helper() is not None:
+		return _helperAt
 	with _lock:
 		reply = _connection().screen().root.query_pointer()
 	return reply.root_x, reply.root_y
@@ -228,7 +363,12 @@ def _logicalButton(connection, button: int) -> int:
 
 
 def buttonsSwapped() -> bool:
-	"""Whether the left button acts as the right one, as GetSystemMetrics(SM_SWAPBUTTON) says it."""
+	"""Whether the left button acts as the right one, as GetSystemMetrics(SM_SWAPBUTTON) says it.
+
+	A Wayland session's compositor keeps its own setting, which it does not say: there they are taken
+	not to be swapped, without asking the X server, which on GNOME a first connection would start."""
+	if displayServer.isWayland():
+		return False
 	try:
 		with _lock:
 			return _logicalButton(_connection(), 1) == 3
@@ -240,7 +380,14 @@ def keyState(vkCode: int) -> int:
 	"""The state of a mouse button, as winUser.getKeyState gives it: bit 15 set while it is down.
 
 	NVDA asks to know whether it locked a button, which it cannot have done before it sent anything,
-	so until then the display is left alone: NVDA asks at exit too."""
+	so until then the display is left alone: NVDA asks at exit too. In a Wayland session, the buttons it
+	pressed through linda-keyd, which are all it can know of."""
+	if displayServer.isWayland():
+		source = _helper()
+		button = HELPER_BUTTONS.get(BUTTON_VKS.get(vkCode, 0))
+		if source is None or button is None:
+			return 0
+		return 1 << 15 if source.isPointerButtonDown(button) else 0
 	if _display is None:
 		return 0
 	try:

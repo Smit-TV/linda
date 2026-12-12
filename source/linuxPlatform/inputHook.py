@@ -359,6 +359,15 @@ def hasKeySource() -> bool:
 	return _source is not None
 
 
+def pointerSource() -> KeySource | None:
+	"""The key source that moves the pointer and presses its buttons, as linda-keyd's virtual keyboard does
+	for it once the helper has granted the pointer; None when nothing does."""
+	source = _source
+	if source is not None and getattr(source, "canPoint", False):
+		return source
+	return None
+
+
 def holdsKeyboard() -> bool:
 	"""Whether NVDA holds the keyboard now, for input help or for another computer: the window that had
 	the keyboard says it is inactive until NVDA lets go."""
