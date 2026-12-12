@@ -226,3 +226,41 @@ def test_aMoveFindsTheObjectInTheWindowUnderThePointerAndTellsItThePointInItsWin
 	# The label is transparent to the mouse: the window it is in has it.
 	assert value["mouseObjects"] == ["window"]
 	assert value["events"] == [["mouseMove", "window", {"x": 110, "y": 72}]]
+
+
+@pytest.mark.rigSession("x11")
+def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensionGivesIt(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import wx
+
+		import config
+		import mouseHandler
+		import tones
+		from linuxPlatform import screenBitmap
+		from linuxPlatform.screenBitmap import ScreenBitmap
+
+		extension = Extension(version=2)
+		bitmap = ScreenBitmap(1, 1)
+		result = {}
+		extension.color = (0xFF, 0x80, 0x40)
+		pixel = bitmap.captureImage(0, 0, 4, 4)[0][0]
+		result["pixel"] = [pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue]
+		result["brightness"] = screenBitmap.rgbPixelBrightness(pixel)
+
+		beeps = []
+		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
+		mouseHandler.scrBmpObj = bitmap
+		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
+		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
+		for color in [(0, 0, 0), (255, 255, 255)]:
+			extension.color = color
+			mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 3)
+		result["beeps"] = beeps
+		""",
+	)
+	assert value["pixel"] == [0xFF, 0x80, 0x40]
+	assert value["brightness"] == int(0.3 * 0x40 + 0.59 * 0x80 + 0.11 * 0xFF)
+	# At the left edge, silent over black and loudest over white.
+	assert value["beeps"] == [[0, 0], [85, 0]]

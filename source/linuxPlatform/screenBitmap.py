@@ -1,9 +1,10 @@
 """The Linux side of screenBitmap.ScreenBitmap, whose capture goes through GDI: the screen's pixels as
-the X server gives them."""
+the X server gives them, and in a GNOME Wayland session the pixel under the pointer as Linda's GNOME Shell
+extension gives it."""
 
 from dataclasses import dataclass
 
-from linuxPlatform import NoLinuxImplementation
+from linuxPlatform import NoLinuxImplementation, displayServer
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class ScreenBitmap:
 		"""The pixels of the screen from (x, y), w wide and h high, scaled to this bitmap's size: rows of
 		pixels, top first, each the average of the screen's pixels it covers, as audio coordinates' blur
 		factor means the area round the pointer to count."""
+		if displayServer.isWayland():
+			return self._pointerPixel()
 		from Xlib import X
 
 		from linuxPlatform import pointer
@@ -75,6 +78,21 @@ class ScreenBitmap:
 				pixels.append(RGBQuad(blue, green, red))
 			rows.append(pixels)
 		return rows
+
+	def _pointerPixel(self) -> list[list[RGBQuad]]:
+		"""In a Wayland session only GNOME Shell may read the screen, and Linda's extension gives the pixel
+		under the pointer alone, which audio coordinates ask about: every pixel of the bitmap is that one,
+		and the blur factor counts for nothing there."""
+		from linuxPlatform import shellWindows
+
+		try:
+			_x, _y, (red, green, blue) = shellWindows.pointerColor()
+		except shellWindows.NotAvailable as e:
+			raise NoLinuxImplementation(
+				"screen capture", f"Linda's GNOME Shell extension, version 2 or later, does not answer: {e}"
+			) from None
+		pixel = RGBQuad(blue, green, red)
+		return [[pixel] * self.width for _ in range(self.height)]
 
 
 def rgbPixelBrightness(p: RGBQuad) -> int:
