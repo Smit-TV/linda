@@ -1165,6 +1165,9 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		for _ in range(64):
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
+				# Telegram's Qt answers with the bare viewport inside its message field too.
+				if uppermostFirst and deeper is not None and _isBareCover(c, deeper):
+					deeper = None
 			except NodeGone:
 				deeper = None
 			if deeper is None or deeper == node:
@@ -1174,12 +1177,18 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 	return None
 
 
+def _isBareCover(c, node: Node) -> bool:
+	"""Whether node is unnamed and has no children: a cover or a viewport, never what is at a point."""
+	return not c.childCount(node) and not c.name(node)
+
+
 def _uppermostDescendantAt(c, node: Node, x: int, y: int) -> Node:
 	"""The deepest node below node reached through the uppermost shown child holding x, y at each step,
 	which is the last such child in the toolkit's order; node itself when none of its children holds it.
 
 	It stops at an item: Telegram gives each cell of a message or chat the whole item's extents, and
-	the toolkit knows which of an item's parts is at a point."""
+	the toolkit knows which of an item's parts is at a point. An unnamed child with no children of its
+	own is a cover, passed by."""
 	for _ in range(64):
 		try:
 			if c.role(node) in _POINT_ITEM_ROLES:
@@ -1198,6 +1207,10 @@ def _uppermostDescendantAt(c, node: Node, x: int, y: int) -> Node:
 				):
 					continue
 				if "showing" not in c.states(child):
+					continue
+				if _isBareCover(c, child):
+					# A bare cover, as the one Telegram lays over its message bar or inside its message
+					# field, gives way to what is under it, and is never the object at the point.
 					continue
 			except NodeGone:
 				continue
