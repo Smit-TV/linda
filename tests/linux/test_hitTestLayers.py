@@ -35,7 +35,13 @@ class Node:
 # Each cell of a message has the whole message's extents.
 cells = [Node("Time", (686, -370, 1234, 1487)), Node("Link description", (686, -370, 1234, 1487))]
 message = Node("chat message", (686, -370, 1234, 1487), cells, role="list item")
-chat = Node("chat", (0, 60, 1920, 1111), [message])
+attach = Node("Add attachment", (688, 1125, 44, 46))
+# The message field holds a bare viewport of its own size.
+field = Node("Write a message...", (732, 1134, 1098, 28), [Node("", (732, 1134, 1098, 28))], role="text")
+messageBar = Node("", (686, 1125, 1234, 46), [attach, field])
+# A bare cover over the message bar, listed after it.
+cover = Node("", (686, 1125, 1234, 46))
+chat = Node("chat", (0, 60, 1920, 1111), [message, messageBar, cover])
 label = Node("Are you sure?", (24, 14, 272, 88))
 # Qt measures the dialog from its own corner: no point of the window is in it.
 dialog = Node("dialog", (0, 0, 320, 118), [label])
@@ -43,7 +49,7 @@ cancel = Node("Cancel", (968, 661, 75, 34))
 stop = Node("Stop", (1049, 661, 61, 34))
 box = Node("box", (800, 525, 320, 180), [dialog, stop, cancel])
 hidden = Node("hidden layer", (0, 60, 1920, 1111), [Node("hidden button", (968, 661, 75, 34))], shown=False)
-layer = Node("layer", (0, 60, 1920, 1111), [Node("shade", (0, 60, 1920, 1111)), box])
+layer = Node("layer", (0, 60, 1920, 1111), [Node("", (0, 60, 1920, 1111)), box])
 top = Node("Telegram", (0, 0, 1920, 1171), [chat, layer, hidden])
 
 
@@ -58,6 +64,12 @@ class Client:
 
 	def role(self, node):
 		return node.role
+
+	def childCount(self, node):
+		return len(node.children)
+
+	def name(self, node):
+		return node.name
 
 	def extents(self, node):
 		return node.rect
@@ -89,6 +101,9 @@ result = {
 layer.shown = False
 # With the dialog closed, the chat's message, not the last of its cells.
 result["message"] = repr(handler._hitTest([top], None, 1300, 600))
+# The bare cover over the message bar gives way to the button under it.
+result["attach"] = repr(handler._hitTest([top], None, 700, 1140))
+result["field"] = repr(handler._hitTest([top], None, 1200, 1148))
 layer.shown = True
 client.toolkitName = "gtk"
 result["otherToolkit"] = repr(handler._hitTest([top], None, 1005, 678))
@@ -104,8 +119,11 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	assert value["cancel"] == "Cancel"
 	# Where the dialog's own extents miss the point, Qt is asked from the box the dialog is in.
 	assert value["dialogText"] == "Are you sure?"
-	# The layer's shade has nothing at the point but itself.
-	assert value["chat"] == "shade"
+	# Only the layer's bare shade is at the point: the layer, which covers the chat.
+	assert value["chat"] == "layer"
 	assert value["message"] == "chat message"
+	assert value["attach"] == "Add attachment"
+	# Neither the cover over the bar nor the field's own viewport: the field.
+	assert value["field"] == "Write a message..."
 	# Other toolkits are asked as before.
 	assert value["otherToolkit"] == "chat message"
