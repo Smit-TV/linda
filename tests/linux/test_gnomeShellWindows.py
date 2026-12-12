@@ -192,6 +192,12 @@ def test_aPointInAWindowGoesToTheScreenAndBackThroughTheExtension(tmp_path: Path
 		found = shellWindows.windowPoint(715, 537)
 		result["window"] = [found[0].name, found[1], found[2]]
 		result["outside"] = shellWindows.windowPoint(10, 10)
+		# A popup menu over it, of the same program, which gives AT-SPI nothing for it, as Telegram's
+		# context menu of a message under GNOME Shell 51.2: no top-level has its title or size.
+		popup = window(1, "", (600, 500, 156, 248), (595, 496, 166, 258), windowType=9, id=2)
+		shellWindows._call = Extension([gtk3, popup])
+		result["popup"] = shellWindows.windowPoint(650, 550)
+		result["besidePopup"] = shellWindows.windowPoint(850, 400)[0].name
 		shellWindows._call = Extension([])
 		try:
 			shellWindows.screenPoint(button, 1, 1)
@@ -203,6 +209,8 @@ def test_aPointInAWindowGoesToTheScreenAndBackThroughTheExtension(tmp_path: Path
 		WAYLAND,
 	)
 	assert value["shell"] == [900, 14]
+	assert value["popup"] is None
+	assert value["besidePopup"] == "Calib gtk3"
 	assert value["screen"] == [715, 537]
 	assert value["window"] == ["Calib gtk3", 351, 250]
 	assert value["outside"] is None

@@ -278,7 +278,8 @@ def screenPoint(node, x: int, y: int) -> tuple[int, int]:
 
 def windowPoint(x: int, y: int):
 	"""The top-level accessible uppermost at x, y on the screen, and the point in the space AT-SPI gives
-	its positions in, as (node, x, y); None when no window there is one AT-SPI has.
+	its positions in, as (node, x, y); None when no window there is one AT-SPI has. A menu, popup or
+	tooltip window is one AT-SPI has only when a top-level of its program has its title or size.
 
 	:raise NotAvailable: the extension does not answer.
 	"""
@@ -312,5 +313,9 @@ def windowPoint(x: int, y: int):
 	if not candidates:
 		return None
 	topLevel = max(candidates, key=rank)
+	if window.windowType not in _MAIN_WINDOW_TYPES and not any(rank(topLevel)[:2]):
+		# A menu or popup of the program that it gives AT-SPI nothing for, as Telegram's context menu of a
+		# message: its main window's objects are not under the point.
+		return None
 	origin = spaceOrigin(window, _extents(topLevel))
 	return topLevel, x - origin[0], y - origin[1]
