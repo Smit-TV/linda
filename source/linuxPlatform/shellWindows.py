@@ -53,6 +53,8 @@ _WINDOW_GROUP_NAMES = frozenset({"Window group", "Wayland window", "Wayland surf
 #: Children of one of GNOME Shell's objects looked through for a point, at most: its app grid has one
 #: for each program, on every page.
 MAX_SHELL_CHILDREN = 1000
+#: Objects with no size, one in another, looked into for a point, at most.
+MAX_SIZELESS_DEPTH = 4
 #: The extension's interface version that sends the pointer's moves and the colour under it.
 WATCH_VERSION = 2
 #: Seconds between asks to have the pointer's moves while the extension does not answer, or is older.
@@ -455,19 +457,25 @@ def shellNodeAt(x: int, y: int):
 	return None
 
 
-def _childAt(c, node, x: int, y: int):
-	"""node's uppermost shown child holding x, y on the screen, not the window group; None for none."""
+def _childAt(c, node, x: int, y: int, depth: int = 0):
+	"""node's uppermost shown child holding x, y on the screen, not the window group; None for none.
+
+	A child with no size, as the layer GNOME Shell 51 keeps quick settings and the notification list in,
+	holds the point when something in it does."""
 	from linuxPlatform.atspi.client import NodeGone
 
 	children = c.children(node)[:MAX_SHELL_CHILDREN]
 	for child in reversed(children):
 		try:
+			# The client gives no extents for an object with no size.
 			extents = c.extents(child)
-			if not extents or not (
-				extents[0] <= x < extents[0] + extents[2] and extents[1] <= y < extents[1] + extents[3]
-			):
+			left, top, width, height = extents or (0, 0, 0, 0)
+			sizeless = width <= 0 and height <= 0
+			if not sizeless and not (left <= x < left + width and top <= y < top + height):
 				continue
 			if "showing" not in c.states(child) or c.name(child) in _WINDOW_GROUP_NAMES:
+				continue
+			if sizeless and (depth >= MAX_SIZELESS_DEPTH or _childAt(c, child, x, y, depth + 1) is None):
 				continue
 		except NodeGone:
 			continue

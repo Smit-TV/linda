@@ -503,7 +503,8 @@ class AppModule(appModuleHandler.AppModule):
 			clsList.insert(0, Stage)
 		elif role == controlTypes.Role.PANEL and not obj.atspiName:
 			clsList.insert(0, UnnamedPanel)
-		elif role in ITEM_ROLES and not obj.atspiName:
+		elif (role in ITEM_ROLES or role == controlTypes.Role.TOGGLEBUTTON) and not obj.atspiName:
+			# Quick settings' toggles, Wi-Fi or Night Light, are named by their labels.
 			clsList.insert(0, NamedByContent)
 		elif role == controlTypes.Role.ALERT:
 			# The shell's notification is an unnamed object inside the stage, whose text is in its labels.
