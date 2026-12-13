@@ -1217,31 +1217,33 @@ def _holds(c, node: Node, x: int, y: int) -> bool:
 
 def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 	"""What is at x, y where the browser answered with answer, an unnamed container: the nearest ancestor
-	that is no unnamed container when answer holds nothing, below the web document; otherwise, in the web
-	document answer is in, or in top when it is in none, the deepest shown node holding the point that is
-	no unnamed container, found through the uppermost children holding it first, the last in the
-	browser's order, and their siblings beneath where those hold nothing more. answer when there is
-	none."""
-	start = answer
+	that is no unnamed container when answer holds nothing, below the web document; otherwise the deepest
+	shown node holding the point that is no unnamed container, looked for in answer, then in each of its
+	ancestors in turn up to the web document it is in, or to top when it is in none, through the uppermost
+	children holding it first, the last in the browser's order, and their siblings beneath where those
+	hold nothing more. answer when there is none.
+
+	On YouTube Chromium gave the unnamed wrapper of the Skip navigation or the voice search button, both
+	of its size, and the search box's container, whose edge is the Search button's beside it; the page's
+	top bar is fixed inside a container below it, so that it is not found from the document down."""
 	try:
 		# An icon, as the one of YouTube's logo or its Guide button, is an unnamed section with nothing in
 		# it, and the control holding it is what is at the point.
-		bare = _isBareCover(c, answer)
-		for _ in range(64):
-			if start == top or c.role(start) == "document web":
-				break
-			if bare and start != answer and not _isBareContainer(c, start):
-				return start
-			parent = c.parent(start)
-			if parent is None:
-				start = top
-				break
-			start = parent
+		if _isBareCover(c, answer):
+			node = answer
+			for _ in range(64):
+				if node == top or c.role(node) == "document web":
+					break
+				if node != answer and not _isBareContainer(c, node):
+					return node
+				node = c.parent(node)
+				if node is None:
+					break
 	except NodeGone:
 		return answer
 	budget = [MAX_POINT_SEARCH]
 
-	def search(node: Node) -> Node | None:
+	def search(node: Node, skip: Node | None = None) -> Node | None:
 		try:
 			children = c.children(node)[:MAX_POINT_CHILDREN]
 		except NodeGone:
@@ -1249,6 +1251,8 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 		for child in reversed(children):
 			if budget[0] <= 0:
 				return None
+			if child == skip:
+				continue
 			budget[0] -= 1
 			try:
 				if not _holds(c, child, x, y) or "showing" not in c.states(child):
@@ -1265,7 +1269,21 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 				continue
 		return None
 
-	return search(start) or answer
+	node, searched = answer, None
+	try:
+		for _ in range(64):
+			found = search(node, searched)
+			if found is not None:
+				return found
+			if node == top or c.role(node) == "document web" or budget[0] <= 0:
+				break
+			parent = c.parent(node)
+			if parent is None:
+				break
+			node, searched = parent, node
+	except NodeGone:
+		pass
+	return answer
 
 
 def _shownGrandchildAt(c, node: Node, x: int, y: int) -> Node | None:
