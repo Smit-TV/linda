@@ -487,6 +487,11 @@ def objectAtScreenPoint(x: int, y: int):
 	if node is None:
 		return None
 	obj = handler.getObject(node)
+	# As NVDAObject.objectFromPoint has it on X: NVDA's own wx tree gives the item wx draws there.
+	redirectAt = getattr(obj, "objectFromPointRedirect", None)
+	redirect = redirectAt(windowX, windowY) if redirectAt else None
+	if redirect:
+		obj = redirect
 	while obj and obj.beTransparentToMouse:
 		obj = obj.parent
 	if not obj:
