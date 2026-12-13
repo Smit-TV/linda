@@ -341,7 +341,22 @@ def test_theMouseCommandsMoveThePointerThroughLindaKeydOnlyWithTheExtension(tmp_
 
 
 		class Review:
+			# A review position with no location of its own, so that the navigator object's is taken.
+
 			obj = Navigator()
+
+			def copy(self):
+				return self
+
+			def collapse(self):
+				pass
+
+			def expand(self, unit):
+				pass
+
+			@property
+			def boundingRects(self):
+				raise LookupError
 
 			@property
 			def pointAtStart(self):

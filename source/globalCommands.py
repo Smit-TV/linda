@@ -181,6 +181,26 @@ def toggleIntegerValue(
 	ui.message(msg)
 
 
+def _startCharacterCentre(info: textInfos.TextInfo):
+	"""The middle of the first character of info, where the mouse is moved to for it; None when it has no
+	location. Browse mode gives a control's whole box for each of its characters, so that the corner of
+	the box, its start's top left, was taken: on YouTube a point beside the control, its neighbour's or an
+	overlay's, and outside a rounded button."""
+	try:
+		character = info.copy()
+		character.collapse()
+		character.expand(textInfos.UNIT_CHARACTER)
+		rects = character.boundingRects
+	except (NotImplementedError, LookupError):
+		rects = None
+	if rects:
+		return rects[0].center
+	try:
+		return info.pointAtStart
+	except (NotImplementedError, LookupError):
+		return None
+
+
 class GlobalCommands(ScriptableObject):
 	"""Commands that are available at all times, regardless of the current focus."""
 
@@ -1344,10 +1364,7 @@ class GlobalCommands(ScriptableObject):
 	)
 	def script_moveMouseToNavigatorObject(self, gesture: inputCore.InputGesture):
 		reviewPosition = api.getReviewPosition()
-		try:
-			reviewPositionStartPoint = reviewPosition.pointAtStart
-		except (NotImplementedError, LookupError):
-			reviewPositionStartPoint = None
+		reviewPositionStartPoint = _startCharacterCentre(reviewPosition)
 
 		if (
 			reviewPositionStartPoint
