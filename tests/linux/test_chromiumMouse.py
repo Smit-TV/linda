@@ -15,7 +15,7 @@ import desktopSession
 import harness
 import webSession
 from desktopSession import DesktopSession
-from test_mouse import centre, movePointer, trackingConfig
+from test_mouse import centre, movePointer, pointerNow, trackingConfig
 
 PAGE = harness.HERE / "fixtures" / "web" / "mouseInline.html"
 TITLE = "Inline boxes"
@@ -74,6 +74,19 @@ def test_pointerAtRestReadsWhatChromiumFindsLate(tmp_path: Path):
 		chromiumSession.startChromium(desktop, PAGE.name)
 		# The page is read through as it loads.
 		desktop.expect("The page's content.", since=0, timeout=STARTUP_BOUND)
+		# The mouse moved to a control browse mode is on goes to its middle, not to the corner of its box,
+		# where a neighbour or an overlay may be, and which a rounded button does not hold.
+		movePointer(5, 500)
+		mark = desktop.mark()
+		desktop.press("ctrl+Home")
+		desktop.expect("button Guide", since=mark, timeout=READ_BOUND)
+		time.sleep(0.5)
+		desktop.press("Insert+KP_Divide")
+		x, y, width, height = pageNodeExtents("Guide")
+		end = time.monotonic() + READ_BOUND
+		while pointerNow()[:2] != (x + width // 2, y + height // 2) and time.monotonic() < end:
+			time.sleep(0.1)
+		assert pointerNow()[:2] == (x + width // 2, y + height // 2), (pointerNow(), (x, y, width, height))
 		# The role as an object is entered, and the text under the pointer: the search field has none.
 		for name, heard in (
 			("Guide", "Guide"),
