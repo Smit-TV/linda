@@ -53,6 +53,14 @@ _POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cel
 _POINT_CONTAINER_ROLES = frozenset({"section", "panel", "filler", "landmark", "grouping", "document web"})
 #: Nodes looked at, at most, in looking past such an answer.
 MAX_POINT_SEARCH = 400
+#: Levels looked in for the control at such a point: the answer and its nearest ancestors, which a
+#: control beside it is in. Where nothing holding the point is found, their containers are looked in
+#: again, even where their boxes miss the point, when the answer is deeper than that below the document:
+#: YouTube's More actions button of a video stands out above the box of its container, into the video's
+#: card, which Chromium gives for its top.
+POINT_SEARCH_LEVELS = 5
+#: Nodes looked at, at most, in that looser search.
+MAX_POINT_LOOSE_SEARCH = 200
 #: The events that say an object has the focus, the state change only with detail1 set.
 _FOCUS_EVENTS = frozenset({"object:state-changed:focused", LEGACY_FOCUS_EVENT})
 
@@ -1250,7 +1258,8 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 		return answer
 	budget = [MAX_POINT_SEARCH]
 
-	def search(node: Node, skip: Node | None = None) -> Node | None:
+	def search(node: Node, skip: Node | None = None, loose: bool = False) -> Node | None:
+		"""loose: containers whose boxes miss the point are looked in too."""
 		try:
 			children = c.children(node)[:MAX_POINT_CHILDREN]
 		except NodeGone:
@@ -1262,34 +1271,73 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 				continue
 			budget[0] -= 1
 			try:
-				if not _holds(c, child, x, y) or "showing" not in c.states(child):
+				holds = _holds(c, child, x, y)
+				if not holds and not (loose and _isBareContainer(c, child)):
+					continue
+				if "showing" not in c.states(child):
 					continue
 			except NodeGone:
 				continue
-			found = search(child)
+			found = search(child, loose=loose)
 			if found is not None:
 				return found
 			try:
-				if not _isBareContainer(c, child) and not _isBareCover(c, child):
+				if holds and not _isBareContainer(c, child) and not _isBareCover(c, child):
 					return child
 			except NodeGone:
 				continue
 		return None
 
-	node, searched = answer, None
-	try:
-		for _ in range(64):
-			found = search(node, searched)
+	def ancestors() -> list[Node]:
+		"""answer and its ancestors up to the web document, or top."""
+		found = [answer]
+		try:
+			for _ in range(64):
+				node = found[-1]
+				if node == top or c.role(node) == "document web":
+					break
+				parent = c.parent(node)
+				if parent is None:
+					break
+				found.append(parent)
+		except NodeGone:
+			pass
+		return found
+
+	chain = ancestors()[:POINT_SEARCH_LEVELS]
+	searched = None
+	for node in chain:
+		found = search(node, searched)
+		if found is not None:
+			return found
+		if budget[0] <= 0:
+			break
+		searched = node
+	if len(chain) < POINT_SEARCH_LEVELS:
+		# An answer near the document, as Chromium's first one from its objects' boxes: the whole page
+		# would be looked through.
+		return answer
+	# Only the containers missing the point are new: those holding it were looked through already.
+	budget[0] = MAX_POINT_LOOSE_SEARCH
+	for node in chain:
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			continue
+		for child in reversed(children):
+			if budget[0] <= 0:
+				return answer
+			budget[0] -= 1
+			try:
+				if child in chain or _holds(c, child, x, y) or not _isBareContainer(c, child):
+					continue
+				if "showing" not in c.states(child):
+					continue
+			except NodeGone:
+				continue
+			found = search(child, loose=True)
 			if found is not None:
 				return found
-			if node == top or c.role(node) == "document web" or budget[0] <= 0:
-				break
-			parent = c.parent(node)
-			if parent is None:
-				break
-			node, searched = parent, node
-	except NodeGone:
-		pass
 	return answer
 
 
