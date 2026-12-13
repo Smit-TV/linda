@@ -48,7 +48,14 @@ voiceWrapper = Node("", (1250, 36, 41, 40), [voice, Node("tooltip", (1194, 84, 9
 center = Node("", (602, 36, 633, 40), [Node("", (602, 36, 633, 40), [box, searchButton], role="landmark"), voiceWrapper])
 bar = Node("", (0, 28, 1905, 56), [Node("", (0, 28, 1905, 56), [start, center], role="landmark")])
 # The page's top bar is fixed inside a container below it.
-below = Node("", (0, 84, 1905, 5085), [Node("", (0, 28, 1905, 56), [bar]), Node("", (240, 84, 1665, 5069), [Node("", (264, 164, 529, 354), [Node("", (264, 164, 529, 354))])])])
+# A video's card: its More actions button stands out above the box of its details, into the card's
+# preview, which Chromium gives for the button's top.
+more = Node("More actions", (1306, 467, 41, 41), role="button")
+details = Node("", (808, 473, 529, 45), [Node("", (808, 473, 529, 45), [Node("Video title", (852, 473, 306, 23), role="heading"), Node("", (1306, 467, 41, 41), [more])])])
+preview = Node("", (796, 152, 553, 322), [Node("", (806, 163, 533, 299), role="video", shown=False)])
+card = Node("", (808, 164, 529, 354), [preview, details])
+grid = Node("", (256, 140, 1633, 5013), [Node("", (264, 164, 529, 354), [Node("", (264, 164, 529, 354))]), card])
+below = Node("", (0, 84, 1905, 5085), [Node("", (0, 28, 1905, 56), [bar]), Node("", (240, 84, 1665, 5069), [grid])])
 page = Node("", (0, 28, 1905, 5141), [Node("", (0, 28, 1905, 5141)), below])
 root = Node("", (0, 28, 1905, 5141), [page])
 document = Node("YouTube", (0, 28, 1920, 1143), [root], role="document web")
@@ -107,7 +114,9 @@ result = {
 	"guide": at(40, 57, guide.children[0].children[0]),
 	# Its first answer, from its objects' boxes, which does not reach the top bar.
 	"firstAnswer": at(1202, 56, page.children[0]),
-	"thumbnail": at(300, 300, below.children[1].children[0]),
+	"thumbnail": at(300, 300, grid.children[0].children[0]),
+	"moreFromCard": at(1306, 467, card),
+	"moreFromPreview": at(1309, 470, preview),
 	"control": at(908, 56, combo),
 	"guess": handler.isBareContainer(page.children[0]),
 }
@@ -135,4 +144,7 @@ def test_chromiumsUnnamedContainerGivesWayToTheControlAtThePoint(tmp_path: Path)
 	# Nothing but an unnamed container is there.
 	assert value["thumbnail"] == "section"
 	assert value["control"] == "combo box Search"
+	# A control standing out of its container's box, near Chromium's answer.
+	assert value["moreFromCard"] == "button More actions"
+	assert value["moreFromPreview"] == "button More actions"
 	assert value["otherToolkit"] == "section"
