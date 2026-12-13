@@ -218,6 +218,24 @@ class NvdaGtkWxTree(NVDAObject):
 			treeObject=self,
 		)
 
+	def objectFromPointRedirect(self, x: int, y: int):
+		"""The item of the tree wx draws at x, y, in the space the panel is measured in: the mouse over
+		NVDA's menu window on Wayland, or the Input Gestures tree, read "tree view" for every item."""
+		tree = ownGui.focusedTree()
+		location = self.location
+		if tree is None or not location:
+			return None
+		point = clientPoint(
+			tuple(location),
+			tuple(tree.GetClientSize()),
+			tuple(tree.ClientToScreen(wx.Point(0, 0)) - tree.GetScreenPosition()),
+			(x, y),
+		)
+		item, flags = tree.HitTest(wx.Point(*point))
+		if not item.IsOk() or not flags & (wx.TREE_HITTEST_ONITEM | wx.TREE_HITTEST_ONITEMRIGHT):
+			return None
+		return NvdaGtkWxTreeItem(chooseBestAPI=False, tree=tree, item=item, treeObject=self)
+
 	def presentWxTreeChange(self, tree: wx.TreeCtrl, isStateChange: bool) -> None:
 		"""Called by linuxPlatform.ownGui when the tree has changed while it has no item selected."""
 		if ownGui.focusedTree() is tree and ownGui.hasSelection(tree):
@@ -352,6 +370,21 @@ def itemBox(
 		top += clientOrigin[1]
 	itemX, itemY, itemWidth, itemHeight = item
 	return left + itemX, top + itemY, itemWidth, itemHeight
+
+
+def clientPoint(
+	panel: tuple[int, int, int, int],
+	clientSize: tuple[int, int],
+	clientOrigin: tuple[int, int],
+	point: tuple[int, int],
+) -> tuple[int, int]:
+	"""Where point, in the space a wx tree's accessible panel is measured in, is in the tree's client area:
+	the reverse of itemBox, whose parameters these are."""
+	left, top, width, height = panel
+	if (width, height) != tuple(clientSize):
+		left += clientOrigin[0]
+		top += clientOrigin[1]
+	return point[0] - left, point[1] - top
 
 
 def _shownWxDialog(title: str) -> wx.Dialog | None:

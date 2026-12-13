@@ -129,3 +129,102 @@ def test_onWaylandTheMouseGoesToAnItemThroughItsPanelsWindow(tmp_path: Path):
 	assert value["item"] == [450, 357]
 	assert value["asked"] == ["panelWindow"]
 	assert value["noPlace"] == [5, 6]
+
+
+@pytest.mark.rigSession("x11")
+def test_theMouseOverATreeIsOnTheItemWxDrawsThere(tmp_path: Path):
+	"""The mouse over NVDA's menu window on Wayland read "tree view" for each of its items: the item wx
+	draws at the point is the object there, found through the reverse of itemBox."""
+	value = run(
+		tmp_path,
+		"""
+		import wx
+
+		from appModules import nvda
+		from linuxPlatform import ownGui
+		from locationHelper import RectLTWH
+
+		app = wx.App.Get() or wx.App()
+		frame = wx.Frame(None, title="Tree")
+		tree = wx.TreeCtrl(frame, style=wx.TR_HIDE_ROOT | wx.TR_HAS_BUTTONS | wx.TR_SINGLE)
+		root = tree.AddRoot("root")
+		first = tree.AppendItem(root, "General")
+		second = tree.AppendItem(root, "Speech")
+		frame.SetClientSize(300, 200)
+		frame.Show()
+		wx.Yield()
+		ownGui.focusedTree = lambda: tree
+
+
+		class Panel:
+			def __init__(self, location):
+				self.location = location
+				self.node = None
+
+
+		width, height = tree.GetClientSize()
+		panel = Panel(RectLTWH(1000, 500, width, height))
+
+
+		def at(x, y):
+			found = nvda.NvdaGtkWxTree.objectFromPointRedirect(panel, x, y)
+			return found.name if found is not None else None
+
+
+		result = {"clientPoint": nvda.clientPoint((100, 50, 302, 202), (300, 200), (1, 1), (105, 71))}
+		for name, item in (("first", first), ("second", second)):
+			x, y, w, h = tree.GetBoundingRect(item)
+			result[name] = at(1000 + x + w // 2, 500 + y + h // 2)
+		x, y, w, h = tree.GetBoundingRect(second)
+		result["belowItems"] = at(1000 + x + 5, 500 + y + h * 3)
+		ownGui.focusedTree = lambda: None
+		result["noTree"] = at(1000 + x + 5, 500 + y + 2)
+		frame.Destroy()
+		""",
+	)
+	assert value["clientPoint"] == [4, 20]
+	assert value["first"] == "General"
+	assert value["second"] == "Speech"
+	# Below the last item, the tree itself.
+	assert value["belowItems"] is None
+	assert value["noTree"] is None
+
+
+@pytest.mark.rigSession("x11")
+def test_onWaylandTheObjectUnderTheMouseIsRedirected(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import api  # noqa: F401  NVDAObjects is imported through api.
+		from linuxPlatform import pointer, shellWindows
+		from linuxPlatform.atspi import handler
+
+
+		class Obj:
+			beTransparentToMouse = False
+
+			def __init__(self, name, redirect=None):
+				self.name = name
+				self._redirect = redirect
+
+			def objectFromPointRedirect(self, x, y):
+				asked.append((x, y))
+				return self._redirect
+
+
+		asked = []
+		item = Obj("item")
+		tree = Obj("tree view", item)
+		shellWindows.shellNodeAt = lambda x, y: None
+		shellWindows.windowPoint = lambda x, y: ("top", x - 800, y - 410)
+		handler._hitTest = lambda windows, active, x, y: "panel"
+		handler.getObject = lambda node: tree
+		obj, x, y = pointer.objectAtScreenPoint(960, 497)
+		result = {"redirected": [obj.name, x, y], "asked": list(asked)}
+		handler.getObject = lambda node: Obj("button")
+		result["plain"] = pointer.objectAtScreenPoint(960, 497)[0].name
+		""",
+	)
+	assert value["redirected"] == ["item", 160, 87]
+	assert value["asked"] == [[160, 87]]
+	assert value["plain"] == "button"
