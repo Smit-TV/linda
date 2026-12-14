@@ -8,7 +8,7 @@ Guidance for AI coding agents working on **Linda** (NVDA ported to Linux).
    - Linda's own code must never log keys pressed, key names, key codes, or typed characters at any log level (including debug). NVDA's own speech debug logging is the only exception and is left as upstream has it.
 
 2. **Formatting and linting.**
-   - Follow Linda's Python style: tabs for indentation, `ruff format` and `ruff check` clean (verified by `tests/linux/test_ruff.py`, line length 110 per `pyproject.toml`).
+   - Follow Linda's Python style: tabs for indentation, `ruff format` and `ruff check` clean (verified by Meson's `lint` suite, line length 110 per `pyproject.toml`).
 
 3. **Verify changes with tests.**
    - Add regression tests under `tests/linux/` (or Rust unit tests in `engine/crates/vbufengine/`) whenever possible.
@@ -50,7 +50,7 @@ nix develop . -c meson compile -C build
 
 ### Lint Checks
 ```bash
-nix develop . -c bash -c 'meson devenv -C build --workdir "$PWD" tests/linux/rig python3 -m pytest -q tests/linux/test_ruff.py'
+nix develop . -c meson test -C build --suite lint
 ```
 
 ### Rust `vbufengine` Build and Tests
