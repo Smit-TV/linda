@@ -3,11 +3,11 @@ DESTDIR, and the installed copy started from there.
 
 The build takes what the dev shell names as its options: the CLDR data, NVDA's pinned eSpeak NG, ICU's
 library directory and openevv's driver. Nothing is compiled in the rig, which has no compilers'
-environment, so the three native libraries and the key capture helper are the dev shell's, which the
+environment, so the native libraries, MathCAT's rules and the key capture helper are the dev shell's, which the
 same build made with program=false, installed through prebuilt_libraries; the rest of the build, the
 catalogues, the CLDR dictionaries and the braille tables, runs here. The start unsets every LINDA_ variable
 an installation fixes, so that the installed copy finds its pieces through linuxPlatform.installPaths,
-and names only the three libraries, which an installation keeps under /usr, where the rig has none of
+and names only the libraries, which an installation keeps under /usr, where the rig has none of
 them. It speaks through eSpeak NG on the PipeWire fixture.
 
 	nix develop . -c tests/linux/rig --bind SCRATCH python3 -m pytest --basetemp=SCRATCH/NAME tests/linux/test_mesonInstall.py
@@ -43,7 +43,12 @@ LIBRARIES = {
 	"libnvdaVbuf.so": "LINDA_VBUF_LIB",
 	"libpwsink.so": "LINDA_PWSINK_LIB",
 	"libbre_vbuf.so": "LINDA_VBUF_ENGINE",
+	"liblinda_mathcat.so": "LINDA_MATHCAT_LIB",
 }
+#: MathCAT's speech and braille rules, which the libraries' build installs beside them, and the program
+#: in its own tree, where NVDA looks; MathCAT's own test language is left out.
+MATHCAT_RULE = "mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml"
+MATHCAT_TEST_LANGUAGE = "mathcatAssets/Rules/Languages/zz"
 #: The key capture helper, which the same build makes and installs beside the PipeWire sink.
 HELPERS = ("linda-keyd",)
 #: Seconds for a whole build; it takes about twenty.
@@ -79,6 +84,7 @@ def options(work: Path, *leftOut: str) -> list[str]:
 		libraries.mkdir()
 		for name, path in builtFiles().items():
 			(libraries / name).symlink_to(path)
+		(libraries / "mathcatAssets").symlink_to(os.environ["LINDA_MATHCAT_DIR"])
 	given = [
 		f"-D{name}={value}"
 		for name, variable in OPTIONS.items()
@@ -163,6 +169,8 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		assert not path.is_symlink() and path.read_bytes() == built.read_bytes(), name
 	for name in HELPERS:
 		assert os.access(installed.path(f"{PREFIX}/libexec/linda/{name}"), os.X_OK), name
+	assert (installed.appDir / MATHCAT_RULE).is_file()
+	assert not (installed.appDir / MATHCAT_TEST_LANGUAGE).exists()
 	for relative in (
 		"linda.py",
 		"linuxPlatform/installPaths.py",
@@ -203,14 +211,14 @@ def test_installsTheGeneratedDocumentation(installed: Installed):
 
 def installedEnvironment(installed: Installed) -> dict[str, str]:
 	"""The rig's environment without anything that names a piece the installation fixes, and with only
-	the three libraries named, which the installation keeps under /usr, where the rig has nothing."""
+	the libraries named, which the installation keeps under /usr, where the rig has nothing."""
 	values = installed.installPaths()
 	environment = {
 		name: value
 		for name, value in os.environ.items()
 		if name not in values
 		and name not in LIBRARIES.values()
-		and name not in ("LINDA_BUILD_CONFIG_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR")
+		and name not in ("LINDA_BUILD_CONFIG_DIR", "LINDA_LOCALE_DIR", "LINDA_CLDR_DIR", "LINDA_MATHCAT_DIR")
 		and name not in ("LINDA_TEST_HOOKS_DIR", "LINDA_AUDIO_CAPTURE_DIR")
 	}
 	environment["LINDA_LIB_DIR"] = str(installed.path(values["LINDA_LIB_DIR"]))
@@ -344,6 +352,90 @@ def test_systemEspeakIsTheLibraryBySonameAndItsOwnData(tmp_path: Path):
 	assert f'"LINDA_ESPEAK_DATA_DIR": "{data}",' in text
 
 
+def test_configureChecksTheWxPythonInThePrivateModules(tmp_path: Path):
+	"""-Dprivate_modules names the directory Linda puts ahead of site-packages, so configure checks the
+	wxPython there, the one Linda will import, and refuses one before 4.3.2, whose list controls reach
+	AT-SPI as an empty panel."""
+	private = tmp_path / "private"
+	(private / "wx").mkdir(parents=True)
+	(private / "wx" / "__init__.py").write_text('__version__ = "4.3.0"\n', encoding="utf-8")
+	done = meson(
+		"setup",
+		str(tmp_path / "build"),
+		str(ROOT),
+		*options(tmp_path),
+		f"-Dprivate_modules={private}",
+		timeout=300,
+	)
+	assert done.returncode != 0
+	assert "has wxPython 4.3.0, whose lists cannot be read" in done.stdout, done.stdout[-3000:]
+
+
+def test_configureGoesOnWithoutWhatDistributionsLack(tmp_path: Path):
+	"""Modules not every distribution packages, and louis bindings older than liblouis 3.35.0, as Debian
+	13 and Fedora ship, which have no getTableInfo, are warnings that say what is lost."""
+	missing = tmp_path / "missing"
+	missing.mkdir()
+	for name in ("fast_diff_match_patch", "fuzzysearch", "bleak"):
+		(missing / f"{name}.py").write_text("raise ImportError('not installed')\n", encoding="utf-8")
+	(missing / "louis.py").write_text("liblouis = None\n\ndef version():\n\treturn '3.33.0'\n")
+	done = meson(
+		"setup",
+		str(tmp_path / "build"),
+		str(ROOT),
+		*options(tmp_path),
+		env={"PYTHONPATH": str(missing)},
+		timeout=300,
+	)
+	assert done.returncode == 0, done.stdout[-3000:]
+	for lost in (
+		"diffed by line with difflib",
+		"finds only the text as typed",
+		"Bluetooth LE braille displays",
+		"lacks getTableInfo",
+	):
+		assert lost in done.stdout, done.stdout[-3000:]
+
+
+def test_prebuiltDocumentationIsInstalledWithoutTheModulesToBuildIt(tmp_path: Path):
+	"""A release tarball carries the documentation built, as user_docs-built, and -Dprebuilt_docs names
+	such a directory: it is installed as it is, and neither lxml nor the Markdown extensions the
+	documentation is built with, which few distributions package, are needed."""
+	prebuilt = tmp_path / "prebuilt" / "en"
+	prebuilt.mkdir(parents=True)
+	(prebuilt / "userGuide.html").write_text("<p>prebuilt guide</p>\n", encoding="utf-8")
+	missing = tmp_path / "missing"
+	missing.mkdir()
+	for name in (
+		"lxml",
+		"l2m4m",
+		"markdown_link_attr_modifier",
+		"mdx_gh_links",
+		"mdx_truly_sane_lists",
+		"pymdownx",
+	):
+		(missing / f"{name}.py").write_text("raise ImportError('not installed')\n", encoding="utf-8")
+	build = tmp_path / "build"
+	destDir = tmp_path / "dest"
+	env = {"PYTHONPATH": str(missing)}
+	for step in (
+		(
+			"setup",
+			str(build),
+			str(ROOT),
+			f"--prefix={PREFIX}",
+			*options(tmp_path),
+			f"-Dprebuilt_docs={prebuilt.parent}",
+		),
+		("compile", "-C", str(build)),
+		("install", "-C", str(build), "--destdir", str(destDir)),
+	):
+		done = meson(*step, env=env)
+		assert done.returncode == 0, f"meson {step[0]} failed:\n{done.stdout[-6000:]}\n{done.stderr[-6000:]}"
+	guide = destDir / PREFIX.lstrip("/") / "share" / "doc" / "linda" / "en" / "userGuide.html"
+	assert guide.read_text(encoding="utf-8") == "<p>prebuilt guide</p>\n"
+
+
 @pytest.mark.needsVariable("LINDA_CLDR_ANNOTATIONS_DIR")
 def test_dictionariesAreGeneratedFromTheDistributionsCldr(tmp_path: Path):
 	"""Without cldr_data the build generates the CLDR dictionaries from the CLDR annotations
@@ -419,7 +511,10 @@ def test_keydServiceInstallsTheHelpersUnitUserAndAction(tmp_path: Path):
 	found = {"/" + str(p.relative_to(destDir)) for p in destDir.rglob("*") if p.is_file()}
 	native = {f"{PREFIX}/{libDir}/linda/{name}" for name in LIBRARIES}
 	native.add(f"{PREFIX}/libexec/linda/linda-keyd")
-	assert found == service | native, found
+	assets = f"{PREFIX}/{libDir}/linda/mathcatAssets/"
+	rules = {path for path in found if path.startswith(assets)}
+	assert f"{PREFIX}/{libDir}/linda/{MATHCAT_RULE}" in rules
+	assert found - rules == service | native, found
 	unit = destDir / PREFIX.lstrip("/") / "lib/systemd/system/linda-keyd.service"
 	assert f"ExecStart={PREFIX}/libexec/linda/linda-keyd" in unit.read_text(encoding="utf-8").splitlines()
 

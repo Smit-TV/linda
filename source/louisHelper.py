@@ -247,8 +247,15 @@ def backTranslate(
 
 
 def getTableLanguage(table: str) -> str | None:
-	"""Get the language of a braille table, if specified in the table file."""
-	lang = louis.getTableInfo(table, "language")
+	"""Get the language of a braille table, if specified in the table file.
+
+	liblouis's Python bindings have getTableInfo from 3.35.0. With older ones, as Debian 13 and Fedora
+	ship, no table's language is known, and callers fall back to the interface language.
+	"""
+	try:
+		lang = louis.getTableInfo(table, "language")
+	except AttributeError:
+		return None
 	return languageHandler.normalizeLanguage(lang) if lang else None
 
 

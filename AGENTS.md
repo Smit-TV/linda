@@ -72,6 +72,17 @@ nix develop . -c meson test -C build --suite lint
   ```bash
   LINDA_RIG_COMPOSITOR=sway nix develop . -c bash -c 'meson devenv -C build --workdir "$PWD" tests/linux/rig python3 -m pytest -q tests/linux/test_waylandProxyApp.py'
   ```
+- On Python 3.14, which distributions ship where NVDA pins 3.13: configure a second build directory in
+  the `python314` dev shell with its interpreter, using the same options as above, and run the tests
+  from it:
+  ```bash
+  nix develop .#python314 -c bash -c 'meson setup build-py314 -Dpython="$(command -v python3)" -Dcldr_data="$LINDA_NVDA_CLDR_DIR" ...'
+  LINDA_RIG_WM=marco nix develop .#python314 -c bash -c 'meson devenv -C build-py314 --workdir "$PWD" tests/linux/rig python3 -m pytest -q tests/linux/test_boot.py'
+  ```
+  Python 3.15 (Fedora Rawhide's) works the same way, with the `python315` dev shell and `build-py315`. Little
+  of its package set is in the binary cache, so build it first at low parallelism
+  (`nix build .#devShells.x86_64-linux.python315 --max-jobs 2 --cores 2`). It has no PyQt6, so the tests
+  of the Qt fixture and of the Qt Wayland clients fail in it.
 - Meson also registers suites of its own: `nix develop . -c meson test -C build --suite lint --suite linux-unit --suite linux-rig`.
 - Run heavy browser and desktop rig suites **sequentially** rather than concurrently to avoid CPU contention on timing assertions (such as large-page load bounds).
 
