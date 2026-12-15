@@ -78,12 +78,11 @@ let
     fileset = lib.fileset.unions [
       ../meson.build
       ../meson.options
+      ../source/buildVersion.py
       ../linux/keyd
     ];
   };
 
-  # meson.build installs the three libraries with the helper from prebuilt_libraries and wants all
-  # four there; the libraries are empty stand-ins, taken out after the install.
   installed =
     libdir:
     pkgs.runCommand "linda-keyd-installed-${lib.replaceStrings [ "/" ] [ "-" ] libdir}"
@@ -91,16 +90,13 @@ let
         nativeBuildInputs = [
           pkgs.meson
           pkgs.ninja
+          pkgs.python3
         ];
       }
       ''
-        mkdir prebuilt
-        touch prebuilt/libnvdaVbuf.so prebuilt/libpwsink.so prebuilt/libbre_vbuf.so
-        cp ${helper}/bin/linda-keyd prebuilt/
         meson setup build ${mesonSource} --prefix=/usr --libdir=${libdir} \
-          -Dprogram=false -Dkeyd_service=true -Dprebuilt_libraries=$PWD/prebuilt
+          -Dprogram=false -Dkeyd_service=true -Dprebuilt_helpers=${helper}/bin
         DESTDIR=$out meson install -C build --no-rebuild
-        rm $out/usr/${libdir}/linda/lib*.so
       '';
 
   package =
