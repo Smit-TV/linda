@@ -216,8 +216,49 @@ def _findProtonRunner(prefix: Path) -> WineRunner | None:
 	return None
 
 
+def bottlesRoots() -> tuple[Path, Path]:
+	home = Path.home()
+	return (
+		home / ".var/app/com.usebottles.bottles/data/bottles",
+		Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") / "bottles",
+	)
+
+
+def bottleSettings(prefix: Path) -> dict[str, str]:
+	"""Read just the top-level scalar fields used by Bottles."""
+	settings = {}
+	try:
+		with (prefix / "bottle.yml").open(encoding="utf-8", errors="replace") as stream:
+			for line in stream:
+				key, _, value = line.partition(":")
+				if key in ("Name", "Runner") and value.strip():
+					settings[key] = value.strip().strip("'\"")
+	except OSError:
+		pass
+	return settings
+
+
+def _bottleLoader(prefix: Path) -> Path | None:
+	flatpak, native = bottlesRoots()
+	root = prefix.parent.parent
+	if root not in (flatpak, native) or prefix.parent.name != "bottles":
+		return None
+	name = bottleSettings(prefix).get("Runner")
+	if root == native and (not name or name == "sys-wine"):
+		return None
+	if name and name not in (".", "..") and Path(name).name == name:
+		runners = root / "runners"
+		for binary in ("wine", "wine64"):
+			loader = runners / name / "bin" / binary
+			if _isExecutableFile(loader) and loader.resolve().is_relative_to(runners.resolve()):
+				return loader
+	raise FileNotFoundError("Cannot locate this bottle's Wine runner. Choose its Wine loader explicitly.")
+
+
 def resolveRunner(prefix: Path, wineLoader: str | Path | None = None) -> WineRunner:
 	"""Resolve the Wine or Proton binary and matching wineserver for *prefix*."""
+	if wineLoader is None:
+		wineLoader = _bottleLoader(prefix)
 	if wineLoader is not None and str(wineLoader).strip():
 		raw = str(wineLoader).strip()
 		expanded = os.path.expanduser(raw)
@@ -352,6 +393,57 @@ def _waitOrStopWineserver(
 				pass
 
 
+def _usesBottlesFlatpak(prefix: Path, runner: WineRunner) -> bool:
+	root = Path.home() / ".var/app/com.usebottles.bottles/data/bottles"
+	return prefix.is_relative_to(root / "bottles") and Path(runner.wine).is_relative_to(root / "runners")
+
+
+def _runSetupCommand(
+	prefix: Path,
+	runner: WineRunner,
+	args: list[str],
+	*,
+	hadLiveServer: bool,
+	timeout: float,
+) -> None:
+	env = _runnerSubprocessEnv(prefix, runner)
+	sandboxed = _usesBottlesFlatpak(prefix, runner)
+	if sandboxed:
+		# Bottles runners depend on the Flatpak runtime's loader and libraries. Wait for
+		# registry writes in the same sandbox, where the runner's server socket lives.
+		# Never try to stop a server based on a host-side check of the private /tmp.
+		server = Path(runner.wine).with_name("wineserver")
+		command = [
+			"flatpak",
+			"run",
+			"--command=sh",
+			f"--env=WINEPREFIX={prefix}",
+			f"--env=WINELOADER={runner.wine}",
+			f"--env=WINESERVER={server}",
+			f"--env=WINEDLLOVERRIDES={env['WINEDLLOVERRIDES']}",
+			f"--env=WINEDEBUG={env['WINEDEBUG']}",
+			"com.usebottles.bottles",
+			"-c",
+			'"$WINELOADER" "$@" && "$WINESERVER" -w',
+			"linda-wine-setup",
+			*args,
+		]
+	else:
+		command = [runner.wine, *args]
+	subprocess.run(
+		command,
+		env=env,
+		stdin=subprocess.DEVNULL,
+		stdout=subprocess.DEVNULL,
+		stderr=subprocess.DEVNULL,
+		start_new_session=True,
+		timeout=timeout,
+		check=True,
+	)
+	if not sandboxed:
+		_waitOrStopWineserver(runner, env, hadLiveServer=hadLiveServer)
+
+
 def ensurePrefixInitialized(
 	prefix: Path,
 	runner: WineRunner,
@@ -368,18 +460,7 @@ def ensurePrefixInitialized(
 		return False
 
 	prefix.mkdir(parents=True, exist_ok=True)
-	env = _runnerSubprocessEnv(prefix, runner)
-	subprocess.run(
-		[runner.wine, "wineboot", "--init"],
-		env=env,
-		stdin=subprocess.DEVNULL,
-		stdout=subprocess.DEVNULL,
-		stderr=subprocess.DEVNULL,
-		start_new_session=True,
-		timeout=90.0,
-		check=True,
-	)
-	_waitOrStopWineserver(runner, env, hadLiveServer=hadLiveServer, waitTimeout=15.0)
+	_runSetupCommand(prefix, runner, ["wineboot", "--init"], hadLiveServer=hadLiveServer, timeout=90.0)
 	return True
 
 
@@ -572,13 +653,22 @@ def installPrefixFiles(
 	assets: paths.WineAssetPaths,
 	arch: str,
 	*,
-	installShims: bool = True,
+	installShims: bool | None = None,
 ) -> list[Path]:
 	"""Idempotently stage bridge/host PE files and controller shims into *prefix*."""
 	programFilesLinda = findCaseInsensitivePath(prefix, "drive_c", "Program Files", "Linda")
 	programFilesLinda.mkdir(parents=True, exist_ok=True)
 
 	marker = readSetupMarker(prefix) or {}
+	# Only explicit setup changes the preference. A wrapped launch may be
+	# staging helpers before the prefix has a system32 directory.
+	if installShims is not None:
+		marker["installShims"] = installShims
+	else:
+		installShims = (
+			marker.get("installShims") is not False
+			and findCaseInsensitivePath(prefix, "drive_c", "windows", "system32").is_dir()
+		)
 	prevShims = marker.get("stagedShims")
 	prevShimsMap = prevShims if isinstance(prevShims, dict) else {}
 
@@ -690,22 +780,22 @@ def _runRegedit(
 ) -> None:
 	import tempfile
 
-	fd, tmpReg = tempfile.mkstemp(prefix="linda-wine-", suffix=".reg", dir="/tmp")
+	# Flatpak's private /tmp cannot see the host's temporary files. Use the prefix's
+	# C: drive so the import also works in bottles without a Z: drive.
+	sandboxed = _usesBottlesFlatpak(prefix, runner)
+	directory = findCaseInsensitivePath(prefix, "drive_c") if sandboxed else Path("/tmp")
+	fd, tmpReg = tempfile.mkstemp(prefix="linda-wine-", suffix=".reg", dir=directory)
 	try:
 		with os.fdopen(fd, "w", encoding="ascii", newline="\r\n") as f:
 			f.write(regText)
-		env = _runnerSubprocessEnv(prefix, runner)
-		subprocess.run(
-			[runner.wine, "regedit", "/S", tmpReg],
-			env=env,
-			stdin=subprocess.DEVNULL,
-			stdout=subprocess.DEVNULL,
-			stderr=subprocess.DEVNULL,
-			start_new_session=True,
+		regPath = "C:\\" + Path(tmpReg).name if sandboxed else tmpReg
+		_runSetupCommand(
+			prefix,
+			runner,
+			["regedit", "/S", regPath],
+			hadLiveServer=hadLiveServer,
 			timeout=60.0,
-			check=True,
 		)
-		_waitOrStopWineserver(runner, env, hadLiveServer=hadLiveServer, waitTimeout=15.0)
 	finally:
 		try:
 			os.unlink(tmpReg)
@@ -975,7 +1065,9 @@ def unsetupPrefix(
 			)
 			removedServices = True
 		except (FileNotFoundError, subprocess.SubprocessError, OSError):
-			pass
+			# Keep installed services usable (and removal retryable) if their runner is unavailable.
+			if marker.get("servicesRegistered"):
+				raise
 
 	knownHashes: set[str] = set()
 	if (assets := paths.resolveWineAssets()) is not None:
@@ -1116,7 +1208,7 @@ def wrapWineCommand(
 		os.environ.get("PRESSURE_VESSEL_FILESYSTEMS_RO", ""),
 		str(runtimeDir),
 	)
-	if assets is not None:
+	if assets is not None and (readSetupMarker(resolvedPrefix) or {}).get("installShims") is not False:
 		winBinDir = f"Z:{assets.binDir}"
 		os.environ["WINEPATH"] = _prependWinePath(os.environ.get("WINEPATH", ""), winBinDir)
 
@@ -1132,7 +1224,7 @@ def wrapWineCommand(
 		if driveC.is_dir():
 			hasSys32 = findCaseInsensitivePath(resolvedPrefix, "drive_c", "windows", "system32").is_dir()
 			try:
-				installPrefixFiles(resolvedPrefix, assets, arch, installShims=hasSys32)
+				installPrefixFiles(resolvedPrefix, assets, arch)
 				stagedBinDir = findCaseInsensitivePath(resolvedPrefix, "drive_c", "Program Files", "Linda")
 			except OSError:
 				stagedBinDir = None
