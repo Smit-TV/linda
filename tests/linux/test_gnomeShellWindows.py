@@ -117,6 +117,10 @@ def test_eachToolkitsSpaceStartsWhereGnomeShellAndItsTopLevelSayAndTheWindowIsFo
 		result["menuBySize"] = match(stack, 7, "", (220, 320)).id
 		result["focusedOtherwise"] = match(stack, 7, "Gone", None).id
 		result["noProcess"] = match(stack, 9, "Editor", None)
+		# A Flatpak program's top-level comes through the sandbox's proxy, a process with no window.
+		result["sandboxedByTitle"] = match(stack, 9, "Preferences", None).id
+		result["sandboxedBySize"] = match(stack, 9, "Editor", (800, 600)).id
+		result["sandboxedUntitled"] = match(stack, 9, "", (220, 320))
 		hidden = window(5, "Hidden", (0, 0, 1280, 1024), (0, 0, 1280, 1024), visible=False, id=5)
 		result["uppermost"] = shellWindows.windowAt([main, other, hidden], 150, 150).id
 		result["below"] = shellWindows.windowAt([main, other, hidden], 700, 500).id
@@ -135,7 +139,12 @@ def test_eachToolkitsSpaceStartsWhereGnomeShellAndItsTopLevelSayAndTheWindowIsFo
 	assert value["byTitle"] == 1
 	assert value["menuBySize"] == 2
 	assert value["focusedOtherwise"] == 3
+	# Two windows of that title, of other processes: neither is taken for it.
 	assert value["noProcess"] is None
+	assert value["sandboxedByTitle"] == 3
+	# Of those of its title and size, the uppermost.
+	assert value["sandboxedBySize"] == 4
+	assert value["sandboxedUntitled"] is None
 	assert value["uppermost"] == 3
 	assert value["below"] == 1
 	assert value["none"] is None
@@ -215,6 +224,67 @@ def test_aPointInAWindowGoesToTheScreenAndBackThroughTheExtension(tmp_path: Path
 	assert value["window"] == ["Calib gtk3", 351, 250]
 	assert value["outside"] is None
 	assert value["noWindow"] == "GNOME Shell has no window of process 1"
+
+
+@pytest.mark.rigSession("x11")
+def test_aFlatpakProgramsWindowIsFoundThoughItsAccessibilityComesThroughTheSandboxsProxy(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		from linuxPlatform.atspi import handler
+
+
+		class Node:
+			def __init__(self, name, busName=":1.5"):
+				self.name = name
+				self.busName = busName
+
+
+		proxy, top, button = Node("app"), Node("Calib gtk3"), Node("button")
+		other, otherTop = Node("other", ":1.6"), Node("Calib gtk3", ":1.6")
+
+
+		class Client:
+			def toolkit(self, node):
+				return "gtk"
+
+			def topLevel(self, node):
+				return top
+
+			def processID(self, node):
+				# The proxy's process, not the program's, which GNOME Shell gives; the other program's has a
+				# window of its own, of another title.
+				return 2 if node.busName == ":1.6" else 99
+
+			def name(self, node):
+				return node.name
+
+			def states(self, node):
+				return frozenset({"active"})
+
+			def extents(self, node):
+				return MEASURED["gtk3"][1]
+
+			def isHung(self, busName):
+				return False
+
+			def children(self, node):
+				return [otherTop] if node is other else [top]
+
+
+		shellWindows._client = Client
+		handler.applications = lambda: [other, proxy]
+		gtk3 = MEASURED["gtk3"][0]
+		elsewhere = window(2, "Somewhere else", (0, 0, 100, 100), (0, 0, 100, 100), id=9)
+		shellWindows._call = Extension([elsewhere, gtk3])
+		result = {"screen": list(shellWindows.screenPoint(button, 176 + 175, 239 + 11))}
+		found = shellWindows.windowPoint(715, 537)
+		result["window"] = [found[0].name, found[0].busName, found[1], found[2]]
+		""",
+		WAYLAND,
+	)
+	assert value["screen"] == [715, 537]
+	assert value["window"] == ["Calib gtk3", ":1.5", 351, 250]
 
 
 @pytest.mark.rigSession("x11")

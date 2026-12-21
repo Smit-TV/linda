@@ -177,7 +177,7 @@ def matchWindow(
 	window to a menu or a tooltip, then the focused one, then the visible one, then the uppermost."""
 	ours = [window for window in candidates if window.pid == pid]
 	if not ours:
-		return None
+		return _matchSandboxedWindow(candidates, title, size)
 
 	def sizeMatches(window: ShellWindow) -> bool:
 		return size is not None and any(sameSize(rect, size) for rect in window.rects)
@@ -195,6 +195,26 @@ def matchWindow(
 		),
 	)
 	return ranked[1]
+
+
+def _matchSandboxedWindow(
+	candidates: list[ShellWindow],
+	title: str,
+	size: tuple[int, int] | None,
+) -> ShellWindow | None:
+	"""The window of a top-level whose process GNOME Shell has no window of, as a Flatpak program's: it
+	reaches AT-SPI through the sandbox's xdg-dbus-proxy, whose process is not the program's. The window is
+	then the one of the same title and size, or of the same title alone when only one has it; None when
+	neither tells it."""
+	if not title:
+		return None
+	titled = [window for window in candidates if window.title == title]
+	sized = [
+		window for window in titled if size is not None and any(sameSize(rect, size) for rect in window.rects)
+	]
+	if sized:
+		return sized[-1]
+	return titled[0] if len(titled) == 1 else None
 
 
 def spaceOrigin(window: ShellWindow, topLevel: tuple[int, int, int, int] | None) -> tuple[int, int]:
@@ -286,18 +306,33 @@ def windowPoint(x: int, y: int):
 	from linuxPlatform.atspi import handler
 	from linuxPlatform.atspi.client import NodeGone
 
-	window = windowAt(windows(), x, y)
+	shown = windows()
+	window = windowAt(shown, x, y)
 	if window is None:
 		return None
 	c = _client()
 	candidates = []
+	# Programs whose process has no window, as a Flatpak program's xdg-dbus-proxy: looked through for a
+	# top-level of the window's title when no program's process is the window's.
+	sandboxed = []
+	windowProcesses = {shownWindow.pid for shownWindow in shown}
 	for app in handler.applications():
 		try:
-			if c.isHung(app.busName) or c.processID(app) != window.pid:
+			if c.isHung(app.busName):
 				continue
-			candidates.extend(c.children(app))
+			pid = c.processID(app)
+			if pid == window.pid:
+				candidates.extend(c.children(app))
+			elif pid not in windowProcesses:
+				sandboxed.append(app)
 		except NodeGone:
 			continue
+	if not candidates and window.title:
+		for app in sandboxed:
+			try:
+				candidates.extend(node for node in c.children(app) if c.name(node) == window.title)
+			except NodeGone:
+				continue
 
 	def rank(node) -> tuple[bool, bool, bool]:
 		try:
