@@ -11,14 +11,23 @@ read what is typed. It runs in the user's session only, not on the lock screen.
 
 ## Install
 
+This puts the extension in your own GNOME Shell extensions folder from the source tree. How Linda's
+packages will ship it is being agreed in [#232](https://github.com/getlinda/linda/issues/232).
+
 ```bash
-gnome-shell-extension/install.sh             # build, install for this user and enable
-gnome-shell-extension/install.sh build       # only build build/linda@getlinda.github.io.shell-extension.zip
-gnome-shell-extension/install.sh uninstall   # disable and remove
+gnome-extensions pack --force --out-dir /tmp gnome-shell-extension/linda@getlinda.github.io
+gnome-extensions install --force /tmp/linda@getlinda.github.io.shell-extension.zip
 ```
 
-GNOME Shell in a Wayland session loads a newly installed extension only at login: log out and back in
-after installing. `gnome-extensions info linda@getlinda.github.io` then says `State: ACTIVE`.
+GNOME Shell in a Wayland session loads a newly installed extension only at login. Log out and back in,
+then enable it:
+
+```bash
+gnome-extensions enable linda@getlinda.github.io
+```
+
+`gnome-extensions info linda@getlinda.github.io` then says `State: ACTIVE`. To remove it, run
+`gnome-extensions uninstall linda@getlinda.github.io`.
 
 ## Interface
 
