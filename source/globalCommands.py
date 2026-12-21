@@ -1418,7 +1418,7 @@ class GlobalCommands(ScriptableObject):
 			# mouse object is the navigator object the pointer was put on.
 			api.setMouseObject(api.getNavigatorObject())
 			return
-		mouseHandler.executeMouseMoveEvent(x, y)
+		mouseHandler.executeMouseMoveEvent(x, y, requested=True)
 
 	@script(
 		description=_(

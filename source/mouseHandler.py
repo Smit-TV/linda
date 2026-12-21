@@ -220,9 +220,10 @@ def getTotalWidthAndHeightAndMinimumPosition(displays: list[wx.Rect]) -> tuple[i
 	return (totalWidth, totalHeight, wx.Point(smallestX, smallestY))
 
 
-def executeMouseMoveEvent(x, y, asked: int = 0):
+def executeMouseMoveEvent(x, y, asked: int = 0, requested: bool = False):
 	"""The mouse moved to x, y; asked is how many times the object under the pointer, at rest there, was
-	asked for before, a further ask playing no audio coordinates."""
+	asked for before, a further ask playing no audio coordinates. requested is True when a command put the
+	pointer there, whose object is reported whether or not the mouse is followed."""
 	global _askAgainTimer
 	desktopObject = api.getDesktopObject()
 	movedTo = (x, y)
@@ -267,7 +268,7 @@ def executeMouseMoveEvent(x, y, asked: int = 0):
 	if asked < len(POINT_ASKED_AGAIN_MS) and getattr(mouseObject, "mayBeGuessAtPoint", False):
 		# Reported once the toolkit has had the time to put it right.
 		delay = POINT_ASKED_AGAIN_MS[asked] - (POINT_ASKED_AGAIN_MS[asked - 1] if asked else 0)
-		_askAgainTimer = core.callLater(delay, _askAgainAtRest, *movedTo, asked + 1)
+		_askAgainTimer = core.callLater(delay, _askAgainAtRest, *movedTo, asked + 1, requested)
 		return
 	if oldMouseObject == mouseObject:
 		mouseObject = oldMouseObject
@@ -281,14 +282,17 @@ def executeMouseMoveEvent(x, y, asked: int = 0):
 		log.error("api.notifyMouseMoved", exc_info=True)  # noqa: G201
 
 
-def _askAgainAtRest(x, y, asked):
+def _askAgainAtRest(x, y, asked, requested=False):
 	"""Find the object under the pointer again when it is still at x, y, as it was when the object found
-	there may have been a guess."""
+	there may have been a guess. One a command put the pointer on is asked again whether or not the mouse
+	is followed, which also leaves curMousePos where the mouse last went by itself."""
 	global _askAgainTimer
 	_askAgainTimer = None
-	if mouseMoved or curMousePos != (x, y) or not config.conf["mouse"]["enableMouseTracking"]:
+	if mouseMoved:
 		return
-	executeMouseMoveEvent(x, y, asked)
+	if not requested and (curMousePos != (x, y) or not config.conf["mouse"]["enableMouseTracking"]):
+		return
+	executeMouseMoveEvent(x, y, asked, requested)
 
 
 # Register internal mouse event
