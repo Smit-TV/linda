@@ -506,7 +506,9 @@ def _shellObject(node, stage, screenPanel):
 	from linuxPlatform.atspi import handler
 
 	obj = handler.getObject(node)
-	while obj and obj.beTransparentToMouse:
+	# The climb stops at the stage and the panel as large as the screen whether or not they are named, so
+	# that it never reaches the application above them.
+	while obj and getattr(obj, "node", None) not in (stage, screenPanel, None) and obj.beTransparentToMouse:
 		obj = obj.parent
 	if not obj or getattr(obj, "node", None) in (stage, screenPanel, None):
 		return None

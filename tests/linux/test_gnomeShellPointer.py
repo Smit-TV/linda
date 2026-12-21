@@ -452,3 +452,23 @@ def test_mouseTrackingsCommandsWorkWhileTheExtensionAnswersAndSayWhyNotWithout(t
 	assert value["supported"] is True
 	assert value["without"] == [[NO_EXTENSION], True]
 	assert value["with"] == [1, True]
+
+
+@pytest.mark.rigSession("x11")
+def test_anUnnamedStageStillEndsTheClimbUnderThePointer(tmp_path: Path):
+	value = run(
+		tmp_path,
+		SHELL_TREE
+		+ textwrap.dedent(
+			"""
+		from linuxPlatform import pointer
+
+		# A stage with no name is transparent to the mouse too, and the application is above it.
+		OBJECTS[stage] = Obj(stage, True, Obj(shellApp, False))
+		OBJECTS[screen].parent = OBJECTS[stage]
+		result = {"overview": pointer.objectAtScreenPoint(960, 600)}
+		"""
+		),
+	)
+	# The overview's unnamed background names nothing: the application is not said instead.
+	assert value["overview"] is None
