@@ -164,25 +164,29 @@ def _scale(data: bytearray, width: int, height: int, newWidth: int, newHeight: i
 	return scaled
 
 
-def pointerPixel() -> RGBQuad:
+def pointerPixel() -> RGBQuad | None:
 	"""The pixel under the pointer, which audio coordinates sound as brightness where no area of the screen
 	can be read: in a Wayland session only GNOME Shell may read the screen, and Linda's extension gives
-	that one pixel and no other, so the blur factor counts for nothing there.
+	that one pixel and no other, so the blur factor counts for nothing there. None when the extension does
+	not answer, or is one from before it gave the colour, which audio coordinates then play at full volume
+	rather than stopping the mouse from being followed.
 
 	:raise NoLinuxImplementation: outside a Wayland session, which reads an area through
-		ScreenBitmap.captureImage, or the extension does not answer.
+		ScreenBitmap.captureImage.
 	"""
 	if not displayServer.isWayland():
 		raise NoLinuxImplementation("the pixel under the pointer", "this is not a Wayland session")
+	from logHandler import log
+
 	from linuxPlatform import shellWindows
 
 	try:
 		_x, _y, (red, green, blue) = shellWindows.pointerColor()
 	except shellWindows.NotAvailable as e:
-		raise NoLinuxImplementation(
-			"the pixel under the pointer",
-			f"Linda's GNOME Shell extension, version 2 or later, does not answer: {e}",
-		) from None
+		log.debug(
+			f"Linda's GNOME Shell extension, version 2 or later, gives no colour under the pointer: {e}"
+		)
+		return None
 	return RGBQuad(blue, green, red)
 
 

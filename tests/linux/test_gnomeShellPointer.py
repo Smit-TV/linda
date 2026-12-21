@@ -493,6 +493,8 @@ def test_anUnnamedStageStillEndsTheClimbUnderThePointer(tmp_path: Path):
 	)
 	# The overview's unnamed background names nothing: the application is not said instead.
 	assert value["overview"] is None
+
+
 def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensionGivesIt(tmp_path: Path):
 	value = run(
 		tmp_path,
@@ -527,3 +529,32 @@ def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensi
 	assert value["brightness"] == int(0.3 * 0x40 + 0.59 * 0x80 + 0.11 * 0xFF)
 	# At the left edge, silent over black and loudest over white.
 	assert value["beeps"] == [[0, 0], [85, 0]]
+
+
+@pytest.mark.rigSession("x11")
+def test_audioCoordinatesPlayAtFullVolumeWhenTheExtensionGivesNoColour(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import wx
+
+		import config
+		import mouseHandler
+		import tones
+		from linuxPlatform import screenBitmap
+		from linuxPlatform.screenBitmap import ScreenBitmap
+
+		# No extension answers.
+		result = {"pixel": screenBitmap.pointerPixel()}
+		beeps = []
+		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
+		mouseHandler.scrBmpObj = ScreenBitmap(1, 1)
+		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
+		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
+		mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 3)
+		result["beeps"] = beeps
+		""",
+	)
+	assert value["pixel"] is None
+	# Not stopped: at the left edge, at full volume.
+	assert value["beeps"] == [[85, 0]]
