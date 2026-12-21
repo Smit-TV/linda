@@ -45,13 +45,25 @@ _WAYLAND_UNSUPPORTED: frozenset[Feature] = frozenset(
 )
 WAYLAND_UNAVAILABLE_MESSAGE = "Not available in this Wayland session."
 UNAVAILABLE_MESSAGE = WAYLAND_UNAVAILABLE_MESSAGE
-_UNSUPPORTED: frozenset[Feature] = _WAYLAND_UNSUPPORTED if displayServer.saysWayland() else frozenset()
+#: Features GNOME's Wayland session has while Linda's GNOME Shell extension answers, of those another
+#: Wayland session lacks: following the pointer, which the extension sends the moves of.
+_GNOME_AT_RUN_TIME: frozenset[Feature] = frozenset({Feature.MOUSE_TRACKING})
+_IS_GNOME_WAYLAND = displayServer.saysWayland() and displayServer.compositor() == "gnome"
+_UNSUPPORTED: frozenset[Feature] = (
+	(_WAYLAND_UNSUPPORTED - _GNOME_AT_RUN_TIME if _IS_GNOME_WAYLAND else _WAYLAND_UNSUPPORTED)
+	if displayServer.saysWayland()
+	else frozenset()
+)
 #: Features a Wayland session has only while something provides them, which their commands ask as they
 #: run: the buttons, which linda-keyd presses on its virtual keyboard once it has granted NVDA the pointer,
 #: and which may come and go with the helper; and the moves between the pointer and the navigator object,
 #: which need Linda's GNOME Shell extension, which may be enabled or disabled at any time.
 _WAYLAND_AT_RUN_TIME: frozenset[Feature] = frozenset({Feature.POINTER_BUTTONS, Feature.POINTER_PLACE})
-_AT_RUN_TIME: frozenset[Feature] = _WAYLAND_AT_RUN_TIME if displayServer.saysWayland() else frozenset()
+_AT_RUN_TIME: frozenset[Feature] = (
+	(_WAYLAND_AT_RUN_TIME | (_GNOME_AT_RUN_TIME if _IS_GNOME_WAYLAND else frozenset()))
+	if displayServer.saysWayland()
+	else frozenset()
+)
 
 
 def isSupported(feature: Feature) -> bool:
@@ -67,15 +79,15 @@ def isAvailableNow(feature: Feature) -> bool:
 		from linuxPlatform import pointer
 
 		return pointer.canSend()
-	if feature is Feature.POINTER_PLACE and feature in _AT_RUN_TIME:
+	if feature in (Feature.POINTER_PLACE, Feature.MOUSE_TRACKING) and feature in _AT_RUN_TIME:
 		from linuxPlatform import shellWindows
 
 		return shellWindows.isAvailable()
 	return True
 
 
-#: Said by the moves between the pointer and the navigator object in a GNOME Wayland session without
-#: Linda's GNOME Shell extension.
+#: Said by the moves between the pointer and the navigator object, and by mouse tracking's commands, in a
+#: GNOME Wayland session without Linda's GNOME Shell extension.
 GNOME_EXTENSION_MESSAGE = (
 	"Not available in this Wayland session: Linda's GNOME Shell extension is not installed or not enabled."
 )
@@ -83,7 +95,11 @@ GNOME_EXTENSION_MESSAGE = (
 
 def unavailableMessage(feature: Feature) -> str:
 	"""What a command of feature says when it runs where the feature is unsupported."""
-	if feature is Feature.POINTER_PLACE and feature in _AT_RUN_TIME and displayServer.compositor() == "gnome":
+	if (
+		feature in (Feature.POINTER_PLACE, Feature.MOUSE_TRACKING)
+		and feature in _AT_RUN_TIME
+		and displayServer.compositor() == "gnome"
+	):
 		return GNOME_EXTENSION_MESSAGE
 	return WAYLAND_UNAVAILABLE_MESSAGE
 

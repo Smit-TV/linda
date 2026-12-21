@@ -27,6 +27,9 @@ UNSET = dict.fromkeys(
 	]
 )
 GNOME_WAYLAND = {**UNSET, "LINDA_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "GNOME"}
+NO_EXTENSION = (
+	"Not available in this Wayland session: Linda's GNOME Shell extension is not installed or not enabled."
+)
 
 PRELUDE = '''
 import threading
@@ -414,3 +417,38 @@ def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_p
 	assert value["windowsAsked"] == [[960, 600]]
 	assert value["quickSettings"] == "Wi-Fi"
 	assert value["quickSettingsClosed"] is None
+
+
+@pytest.mark.rigSession("x11")
+def test_mouseTrackingsCommandsWorkWhileTheExtensionAnswersAndSayWhyNotWithout(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import languageHandler
+
+		languageHandler.setLanguage("en")
+		import NVDAHelper  # noqa: F401
+		import config
+		import globalCommands
+		import platformFeatures
+		import ui
+
+		spoken = []
+		ui.message = spoken.append
+		commands = globalCommands.commands
+		feature = platformFeatures.Feature.MOUSE_TRACKING
+		result = {"supported": platformFeatures.isSupported(feature)}
+		before = config.conf["mouse"]["enableMouseTracking"]
+		commands.script_toggleMouseTracking(None)
+		result["without"] = [list(spoken), config.conf["mouse"]["enableMouseTracking"] == before]
+		spoken.clear()
+
+		extension = Extension(version=3)
+		shellWindows.forget()
+		commands.script_toggleMouseTracking(None)
+		result["with"] = [len(spoken), config.conf["mouse"]["enableMouseTracking"] != before]
+		""",
+	)
+	assert value["supported"] is True
+	assert value["without"] == [[NO_EXTENSION], True]
+	assert value["with"] == [1, True]
