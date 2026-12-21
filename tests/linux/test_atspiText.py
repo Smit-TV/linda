@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import harness
 import pytest
 from desktopSession import DesktopSession
 from textSession import TextSession
@@ -89,3 +90,43 @@ def test_passwordIsNeverHeardOrLogged(text: TextSession):
 	assert not re.search(r"\bsec\b|'[sec]'", log), [
 		line for line in log.splitlines() if re.search(r"\bsec\b|'[sec]'", line)
 	]
+
+
+def test_aLabelWithNoCharacterAtAPointIsReadWholeAndAGoneOneNot(tmp_path: Path):
+	"""GTK 4's labels answer "Could not determine offset" to every point, which the text source raises as
+	NodeGone, while the label is still there: under the mouse it is read whole, as an object without the
+	Text interface is. One that is gone gives nothing."""
+	code = """
+import api  # noqa: F401
+from linuxPlatform.atspi.client import NodeGone
+from NVDAObjects.AtSpi.textInfo import AtspiTextInfo
+
+
+class Source:
+	def __init__(self, alive):
+		self.alive = alive
+
+	def offsetAtPoint(self, x, y):
+		raise NodeGone("Could not determine offset")
+
+	def characterCount(self):
+		if not self.alive:
+			raise NodeGone("gone")
+		return 23
+
+
+result = {}
+for alive in (True, False):
+	info = AtspiTextInfo.__new__(AtspiTextInfo)
+	info.__dict__["textSourceCache"] = Source(alive)
+	try:
+		info._getOffsetFromPoint(10, 20)
+		result[str(alive)] = "offset"
+	except NotImplementedError:
+		result[str(alive)] = "NotImplementedError"
+	except LookupError:
+		result[str(alive)] = "LookupError"
+"""
+	done = harness.runChild(tmp_path, code)
+	done.assertClean()
+	assert done.value == {"True": "NotImplementedError", "False": "LookupError"}

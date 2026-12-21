@@ -367,7 +367,14 @@ class AtspiTextInfo(OffsetsTextInfo):
 		try:
 			offset = self.textSource.offsetAtPoint(x, y)
 		except NodeGone as e:
-			raise LookupError(str(e)) from None
+			# GTK 4's labels answer "Could not determine offset" to every point. An accessible that still
+			# answers for its text has no character at a point to give, as one without the Text interface:
+			# the object is read whole under the mouse, as NVDA reads such an object.
+			try:
+				self.textSource.characterCount()
+			except NodeGone:
+				raise LookupError(str(e)) from None
+			raise NotImplementedError(f"the accessible gives no character at a point: {e}") from None
 		if offset < 0:
 			raise LookupError(f"no character at {x}, {y}")
 		return offset
