@@ -467,8 +467,9 @@ class StandIn:
 		"""
 		self.features = features
 		self.waitTimeout = waitTimeout
-		#: The features granted to the client served now.
+		#: The features granted to the client served now, and those its HELLO asked for.
 		self.granted = 0
+		self.asked = 0
 		self.announcedVerdictTimeout = announcedVerdictTimeout
 		self.announcedHeartbeatTimeout = announcedHeartbeatTimeout
 		#: Seconds from the first START to the first grab, as the helper's virtual keyboard settles.
@@ -1047,6 +1048,7 @@ class StandIn:
 			caller.close()
 			return
 		self._client = caller
+		self.asked = asked
 		self.granted = asked & self.features
 		# Numbered afresh for each client, and each starts with a full bucket, as the helper's Client.
 		self._seq = 0

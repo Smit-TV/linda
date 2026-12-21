@@ -623,3 +623,34 @@ def test_theRouteAsksForEveryFeature(tmp_path: Path):
 		tmp_path, FEATURES_CHILD, standIn={"features": typing | wait | latePass | virtualSeen}
 	)
 	assert value["granted"] == typing | wait | latePass | virtualSeen
+
+
+OLDER_HELPER_CHILD = r"""
+source = startRoute()
+keyboard.press("Insert+t")
+keyboard.press("a")
+time.sleep(0.3)
+result = {
+	"asked": keyboard.asked,
+	"granted": keyboard.granted,
+	"canPoint": source.canPoint,
+	"nvda": [[e["vk"], e["captured"], e["nvda"], e["reached"]] for e in downs()],
+	"passed": sink.passed(),
+}
+source.stop()
+"""
+
+
+def test_aHelperWithoutThePointerKeepsTheKeyboardAsBefore(tmp_path: Path):
+	"""A helper from before FEATURE_POINTER grants the route every feature it knows but the pointer: keys
+	come and go as before, and nothing tries to move or click the pointer through it."""
+	typing, wait, latePass, virtualSeen, controller, pointer = 1, 2, 4, 8, 16, 32
+	older = typing | wait | latePass | virtualSeen | controller
+	value = runRouteChild(tmp_path, OLDER_HELPER_CHILD, standIn={"features": older})
+	assert value["asked"] & pointer
+	assert value["granted"] == older
+	assert value["canPoint"] is False
+	insert, t, a = 0x2D, ord("T"), ord("A")
+	assert value["nvda"][:2] == [[insert, True, True, False], [t, True, True, False]]
+	assert [a, False, False, True] in value["nvda"], value["nvda"]
+	assert value["passed"] == [[code("a"), True], [code("a"), False]]

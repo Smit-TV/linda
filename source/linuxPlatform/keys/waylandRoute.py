@@ -38,8 +38,10 @@ FEATURES = (
 	| keydClient.FEATURE_LATE_PASS
 	| keydClient.FEATURE_VIRTUAL_SEEN
 	| keydClient.FEATURE_CONTROLLER
-	| keydClient.FEATURE_POINTER
 )
+#: What a Wayland session asks for besides: the pointer, which no program may move there. An X session
+#: moves it through XTEST and never asks the helper for it.
+WAYLAND_FEATURES = FEATURES | keydClient.FEATURE_POINTER
 #: Losses of the helper within LOSS_SPAN seconds after which NVDA says the helper keeps stopping, and
 #: no more of them until the losses thin out again.
 LOSSES_TOO_MANY = 3
@@ -197,7 +199,7 @@ class WaylandRoute(RoutedKeySource):
 			environment.stop()
 
 	def _connect(self, wait: float):
-		connection, welcome = keydClient.connect(self._socketPath, wait, FEATURES)
+		connection, welcome = keydClient.connect(self._socketPath, wait, WAYLAND_FEATURES)
 		if not welcome.features & keydClient.FEATURE_WAIT and not self._waitLogged:
 			self._waitLogged = True
 			log.info(
