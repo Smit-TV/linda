@@ -162,6 +162,8 @@ def test_trackingFollowsTheMovesTheExtensionSendsOnceItHasThemAndStopsThemOnLeav
 		extension.version = 2
 		result["watched"] = until(lambda: extension.watchers)
 		extension.move(100, 200)
+		# Heard before NVDA moves the pointer, which any move heard after would end the wait for.
+		until(lambda: len(delivered) == 1)
 		# The move to where NVDA put the pointer through linda-keyd is its own, once: moved away and back
 		# by hand, the pointer's moves are the user's.
 		pointer._helperAt = pointer._expectedMove = (300, 400)
