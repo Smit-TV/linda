@@ -62,6 +62,8 @@ class Extension:
 		self.calls = []
 		self.watchers = []
 		self.color = (0, 0, 0)
+		#: Where GetPointerColor says the pointer is.
+		self.place = (5, 6)
 		self._context = GLib.MainContext.new()
 		self._loop = GLib.MainLoop.new(self._context, False)
 		ready = threading.Event()
@@ -100,7 +102,7 @@ class Extension:
 			self.watchers.remove(sender)
 			invocation.return_value(None)
 		elif method == "GetPointerColor":
-			invocation.return_value(GLib.Variant("(iiyyy)", (5, 6, *self.color)))
+			invocation.return_value(GLib.Variant("(iiyyy)", (*self.place, *self.color)))
 		else:
 			invocation.return_value(GLib.Variant("(ii)", (5, 6)))
 
@@ -510,9 +512,10 @@ def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensi
 		extension = Extension(version=2)
 		result = {}
 		extension.color = (0xFF, 0x80, 0x40)
-		pixel = screenBitmap.pointerPixel()
+		pixel = screenBitmap.pointerPixel(5, 6)
 		result["pixel"] = [pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue]
 		result["brightness"] = screenBitmap.rgbPixelBrightness(pixel)
+		extension.place = (0, 0)
 
 		beeps = []
 		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
@@ -545,7 +548,7 @@ def test_audioCoordinatesPlayAtFullVolumeWhenTheExtensionGivesNoColour(tmp_path:
 		from linuxPlatform.screenBitmap import ScreenBitmap
 
 		# No extension answers.
-		result = {"pixel": screenBitmap.pointerPixel()}
+		result = {"pixel": screenBitmap.pointerPixel(0, 0)}
 		beeps = []
 		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
 		mouseHandler.scrBmpObj = ScreenBitmap(1, 1)
@@ -558,3 +561,45 @@ def test_audioCoordinatesPlayAtFullVolumeWhenTheExtensionGivesNoColour(tmp_path:
 	assert value["pixel"] is None
 	# Not stopped: at the left edge, at full volume.
 	assert value["beeps"] == [[85, 0]]
+
+
+@pytest.mark.rigSession("x11")
+def test_audioCoordinatesSoundNoColourTakenWhereThePointerHasMovedOnTo(tmp_path: Path):
+	"""The pointer moves on between the event and the question: the colour the extension gives is of
+	another place, and the tone plays at full volume rather than as that place's brightness. With a
+	monitor left of the primary one, the desktop's corner and the event's place are negative."""
+	value = run(
+		tmp_path,
+		"""
+		import wx
+
+		import config
+		import mouseHandler
+		import tones
+		from linuxPlatform.screenBitmap import ScreenBitmap
+
+		extension = Extension(version=2)
+		beeps = []
+		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
+		mouseHandler.scrBmpObj = ScreenBitmap(1, 1)
+		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
+		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
+		extension.color = (0, 0, 0)
+		# Asked for the tone at 0, 0, the extension gives a black pixel at 1200, 900.
+		extension.place = (1200, 900)
+		mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 0)
+		# A desktop from -1920, 0, 3200 wide: the event at -1920, 10, at its left edge.
+		extension.place = (-1920, 10)
+		mouseHandler.playAudioCoordinates(-1920, 10, 3200, 1080, wx.Point(-1920, 0), True, 0)
+		extension.place = (1000, 10)
+		mouseHandler.playAudioCoordinates(-1920, 10, 3200, 1080, wx.Point(-1920, 0), True, 0)
+		result = {"beeps": beeps}
+		""",
+	)
+	assert value["beeps"] == [
+		# Another place's black does not silence the tone.
+		[85, 0],
+		# The black under the event's own place, on the left monitor, does.
+		[0, 0],
+		[85, 0],
+	]
