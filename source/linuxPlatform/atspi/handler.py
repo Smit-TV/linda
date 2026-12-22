@@ -1245,21 +1245,42 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 			node = deeper
 		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
 			node = _controlPastContainer(c, top, node, x, y, work)
+		elif gtk4 and node != top:
+			node = _namedPastContainer(c, top, node)
 		return node
 	return None
 
 
-def _passedAtPoint(c, node: Node, x: int, y: int, mustHold: bool) -> bool:
-	"""Whether node, a toolkit's answer for x, y, is never what is there: an accessible already gone, an
-	unnamed container with no children, which covers what is, or with mustHold, one that does not hold
-	the point, as GTK 4's Files gave its path bar for the point of its search button. Qt measures some
-	objects from their own corner, which hold no point of the window."""
+def _passedAtPoint(c, node: Node, x: int, y: int, gtk4: bool) -> bool:
+	"""Whether node, a toolkit's answer for x, y, is never what is there: an accessible already gone, and
+	in GTK 4 an unnamed container with no children, which covers what is, or one that does not hold the
+	point, as Files gave its path bar for the point of its search button. Elsewhere such a container may be
+	the control itself, as the window of NVDA's own wx trees under GTK 3, and Qt measures some objects
+	from their own corner, which hold no point of the window."""
 	try:
-		if c.role(node) in _POINT_CONTAINER_ROLES and _isBareCover(c, node):
-			return True
-		return mustHold and not _holds(c, node, x, y)
+		role = c.role(node)
+		if not gtk4:
+			return False
+		return (role in _POINT_CONTAINER_ROLES and _isBareCover(c, node)) or not _holds(c, node, x, y)
 	except NodeGone:
 		return True
+
+
+def _namedPastContainer(c, top: Node, node: Node) -> Node:
+	"""node, or where it is an unnamed container, its nearest ancestor below top that is none: GTK 4's
+	Files gives, for the point of its folder's button beside the button's label, the unnamed box the
+	label is in."""
+	try:
+		for _ in range(64):
+			if node == top or not _isBareContainer(c, node):
+				return node
+			parent = c.parent(node)
+			if parent is None:
+				return node
+			node = parent
+	except NodeGone:
+		pass
+	return node
 
 
 def _shownChildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | None:

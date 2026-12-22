@@ -184,6 +184,43 @@ class PathBarClient(Gtk4Client):
 
 client = PathBarClient()
 result["searchButton"] = repr(handler._hitTest([header], None, 1485, 17))
+
+# Its folder's button holds an unnamed box with the label alone in it, which is narrower than the button:
+# for a point of the button beside the label, the box.
+folderLabel = Node("tinyVocaForScreenReading", (781, 3, 178, 28), role="label")
+labelBox = Node("", (781, 3, 623, 28), [folderLabel], role="panel")
+folderButton = Node("tinyVocaForScreenReading", (781, 3, 643, 28), [labelBox], role="push button")
+folderBar = Node("Files", (0, 0, 1920, 1171), [Node("", (279, 0, 1642, 40), [folderButton], role="tool bar")])
+
+
+class LabelBoxClient(Gtk4Client):
+	def parent(self, node):
+		return node.parent
+
+	def accessibleAtPoint(self, node, x, y):
+		return labelBox if node is folderBar else None
+
+
+client = LabelBoxClient()
+result["folderButton"] = repr(handler._hitTest([folderBar], None, 1100, 17))
+
+# NVDA's own wx tree under GTK 3: its window is an unnamed panel with no children, which the tree's
+# items are found in, and which is kept.
+wxTree = Node("", (10, 40, 300, 400), role="panel")
+lindaWindow = Node("Linda", (0, 0, 320, 480), [Node("", (0, 0, 320, 480), [wxTree], role="scroll pane")])
+
+
+class WxClient(Client):
+	toolkitName = "gtk"
+
+	def accessibleAtPoint(self, node, x, y):
+		return wxTree if node is lindaWindow else None
+
+
+client = WxClient()
+result["wxTree"] = repr(handler._hitTest([lindaWindow], None, 100, 100)) + " " + repr(
+	handler._hitTest([lindaWindow], None, 100, 100) is wxTree
+)
 """
 
 
@@ -213,6 +250,10 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	assert value["coveredFolder"] == "tiny-voca. Folder"
 	# An answer that does not hold the point gives way to the child that does.
 	assert value["searchButton"] == "Search Current Folder"
+	# The box gives way to the button it is in.
+	assert value["folderButton"] == "tinyVocaForScreenReading"
+	# Under GTK 3 an unnamed panel answered is kept: NVDA's own wx tree finds its items in it.
+	assert value["wxTree"] == " True"
 
 
 WIDE_CODE = """
