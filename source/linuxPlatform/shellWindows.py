@@ -204,16 +204,17 @@ def _matchSandboxedWindow(
 ) -> ShellWindow | None:
 	"""The window of a top-level whose process GNOME Shell has no window of, as a Flatpak program's: it
 	reaches AT-SPI through the sandbox's xdg-dbus-proxy, whose process is not the program's. The window is
-	then the one of the same title and size, or of the same title alone when only one has it; None when
-	neither tells it."""
+	then the only visible one of the same title and size, or of the same title alone; None when no visible
+	window, or more than one, has them, rather than one that might put the pointer over another program's.
+	A hidden window is never taken: the pointer would be over whatever covers it."""
 	if not title:
 		return None
-	titled = [window for window in candidates if window.title == title]
+	titled = [window for window in candidates if window.visible and window.title == title]
 	sized = [
 		window for window in titled if size is not None and any(sameSize(rect, size) for rect in window.rects)
 	]
 	if sized:
-		return sized[-1]
+		return sized[0] if len(sized) == 1 else None
 	return titled[0] if len(titled) == 1 else None
 
 

@@ -119,8 +119,15 @@ def test_eachToolkitsSpaceStartsWhereGnomeShellAndItsTopLevelSayAndTheWindowIsFo
 		result["noProcess"] = match(stack, 9, "Editor", None)
 		# A Flatpak program's top-level comes through the sandbox's proxy, a process with no window.
 		result["sandboxedByTitle"] = match(stack, 9, "Preferences", None).id
-		result["sandboxedBySize"] = match(stack, 9, "Editor", (800, 600)).id
+		result["sandboxedBySize"] = match(stack, 9, "Editor", (800, 600))
 		result["sandboxedUntitled"] = match(stack, 9, "", (220, 320))
+		# Two of its title and size, one focused and shown, the other hidden: the shown one, and with only
+		# the hidden one, none.
+		shown = window(7, "Files", (0, 0, 640, 480), (0, 0, 640, 480), focused=True, id=6)
+		hiddenTwin = window(8, "Files", (0, 0, 640, 480), (0, 0, 640, 480), visible=False, id=7)
+		result["sandboxedShown"] = match([shown, hiddenTwin], 9, "Files", (640, 480)).id
+		result["sandboxedShownByTitle"] = match([hiddenTwin, shown], 9, "Files", None).id
+		result["sandboxedOnlyHidden"] = match([hiddenTwin], 9, "Files", (640, 480))
 		hidden = window(5, "Hidden", (0, 0, 1280, 1024), (0, 0, 1280, 1024), visible=False, id=5)
 		result["uppermost"] = shellWindows.windowAt([main, other, hidden], 150, 150).id
 		result["below"] = shellWindows.windowAt([main, other, hidden], 700, 500).id
@@ -142,9 +149,13 @@ def test_eachToolkitsSpaceStartsWhereGnomeShellAndItsTopLevelSayAndTheWindowIsFo
 	# Two windows of that title, of other processes: neither is taken for it.
 	assert value["noProcess"] is None
 	assert value["sandboxedByTitle"] == 3
-	# Of those of its title and size, the uppermost.
-	assert value["sandboxedBySize"] == 4
+	# Two shown of its title and size, of two processes: neither, rather than one that may be another
+	# program's.
+	assert value["sandboxedBySize"] is None
 	assert value["sandboxedUntitled"] is None
+	assert value["sandboxedShown"] == 6
+	assert value["sandboxedShownByTitle"] == 6
+	assert value["sandboxedOnlyHidden"] is None
 	assert value["uppermost"] == 3
 	assert value["below"] == 1
 	assert value["none"] is None
