@@ -121,6 +121,69 @@ gnomeTerminal = Node("GNOME Terminal", (0, 0, 1920, 1200), [Node("", (0, 0, 1920
 found = handler._hitTest([gnomeTerminal], None, 300, 100)
 result["terminal"] = [repr(found), found is terminal]
 result["tab"] = repr(handler._hitTest([gnomeTerminal], None, 200, 10))
+
+# GTK 4's Files showing icons, as it answered under GNOME Shell 51: its window gives, for the point of an
+# icon, an accessible already gone, of no parent, whose role libatspi says is INVALID.
+gone = Node("", (514, 253, 15, 32), role=None)
+cell = Node(".python-version. File", (446, 203, 144, 133), role="table cell")
+content = Node("Content View", (280, 46, 1640, 1125), [cell], role="table")
+files = Node("ocrdesktop", (0, 0, 1920, 1171), [Node("", (0, 0, 1920, 1171), [Node("", (280, 46, 1640, 1125), [content])])])
+
+
+class Gtk4Client(Client):
+	toolkitName = "GTK"
+
+	def role(self, node):
+		if node.role is None:
+			raise atspiClient.NodeGone("/gone")
+		return node.role
+
+	def accessibleAtPoint(self, node, x, y):
+		if node is files:
+			return gone
+		if node is gone:
+			return None
+		return super().accessibleAtPoint(node, x, y)
+
+
+client = Gtk4Client()
+result["filesIcon"] = repr(handler._hitTest([files], None, 518, 270))
+
+# Or, in another folder, with an unnamed panel of no children covering the whole view, whatever node it
+# is asked from.
+cover = Node("", (280, 46, 1640, 1125), role="panel")
+folder = Node("tiny-voca. Folder", (446, 46, 144, 133), role="table cell")
+view = Node("Content View", (280, 46, 1640, 1125), [folder], role="table")
+scroll = Node("", (280, 46, 1640, 1125), [view], role="scroll pane")
+overlay = Node("", (280, 46, 1640, 1125), [Node("", (280, 46, 1640, 1125), [scroll], role="panel"), cover])
+window = Node("tinyVocaForScreenReading", (0, 0, 1920, 1171), [Node("", (0, 0, 1920, 1171), [overlay])])
+
+
+class CoveredClient(Gtk4Client):
+	def accessibleAtPoint(self, node, x, y):
+		return cover
+
+
+client = CoveredClient()
+result["coveredFolder"] = repr(handler._hitTest([window], None, 518, 112))
+
+# Its header bar: asked from the bar, it gives the path bar beside the search button for the button's
+# point, which the path bar does not hold, and the button is a child of the bar, not a grandchild.
+search = Node("Search Current Folder", (1468, 0, 34, 34), role="toggle button")
+pathBar = Node("", (781, 3, 623, 28), [Node("tiny-voca", (781, 3, 100, 28), role="push button")], role="panel")
+bar = Node("", (685, 0, 817, 34), [pathBar, search], role="panel")
+header = Node("Files", (0, 0, 1920, 1171), [Node("", (279, 0, 1642, 40), [bar], role="tool bar")])
+
+
+class PathBarClient(Gtk4Client):
+	def accessibleAtPoint(self, node, x, y):
+		if node is bar:
+			return pathBar
+		return None
+
+
+client = PathBarClient()
+result["searchButton"] = repr(handler._hitTest([header], None, 1485, 17))
 """
 
 
@@ -144,3 +207,9 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	# Where GTK finds no tab of the notebook at the point, the shown page holding it is looked in.
 	assert value["terminal"] == ["Terminal", True]
 	assert value["tab"] == "tab 1"
+	# An answer already gone gives way to the shown children holding the point: the icon's cell.
+	assert value["filesIcon"] == ".python-version. File"
+	# A bare container covering the view gives way the same way.
+	assert value["coveredFolder"] == "tiny-voca. Folder"
+	# An answer that does not hold the point gives way to the child that does.
+	assert value["searchButton"] == "Search Current Folder"

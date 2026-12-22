@@ -37,6 +37,8 @@ LEGACY_FOCUS_TOOLKITS = frozenset({"gtk", "gail"})
 GECKO_TOOLKIT = "gecko"
 #: Chromium's and Electron's ToolkitName in lower case.
 CHROMIUM_TOOLKIT = "chromium"
+#: The ToolkitName of GTK 4, as it gives it; GTK 3 gives "gtk".
+GTK4_TOOLKIT = "GTK"
 #: The toolkits, by their ToolkitName in lower case, whose own answer for the child at a point is the
 #: first child holding it, not the uppermost: Telegram's Qt gave a message of the chat beneath its dialog
 #: for the point of the dialog's Cancel button, the chat and the layer the dialog is in being siblings
@@ -1184,18 +1186,32 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		if uppermostFirst:
 			node = _uppermostDescendantAt(c, top, x, y)
 		try:
-			toolkit = c.toolkit(top).lower()
+			named = c.toolkit(top)
 		except NodeGone:
-			toolkit = GECKO_TOOLKIT
+			named = GECKO_TOOLKIT
+		toolkit = named.lower()
 		lookInside = toolkit not in (GECKO_TOOLKIT, CHROMIUM_TOOLKIT)
+		# GTK 4, which names itself "GTK" where GTK 3 says "gtk", answers for a point with what does not
+		# hold it, and its children are looked in first.
+		gtk4 = named == GTK4_TOOLKIT
 		for _ in range(64):
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
+				# GTK 4's Files, showing icons, answers with an accessible already gone, which libatspi gives
+				# the role INVALID, or with a bare container covering its view: the shown children are
+				# looked in instead.
+				if (
+					deeper is not None
+					and deeper != node
+					and lookInside
+					and _passedAtPoint(c, deeper, x, y, gtk4)
+				):
+					deeper = None
 				# Telegram's Qt answers with the bare viewport inside its message field too.
 				if uppermostFirst and deeper is not None and _isBareCover(c, deeper):
 					deeper = None
 				if (deeper is None or deeper == node) and lookInside:
-					deeper = _shownGrandchildAt(c, node, x, y)
+					deeper = (gtk4 and _shownChildAt(c, node, x, y)) or _shownGrandchildAt(c, node, x, y)
 			except NodeGone:
 				deeper = None
 			if deeper is None or deeper == node:
@@ -1204,6 +1220,37 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
 			node = _controlPastContainer(c, top, node, x, y)
 		return node
+	return None
+
+
+def _passedAtPoint(c, node: Node, x: int, y: int, mustHold: bool) -> bool:
+	"""Whether node, a toolkit's answer for x, y, is never what is there: an accessible already gone, an
+	unnamed container with no children, which covers what is, or with mustHold, one that does not hold
+	the point, as GTK 4's Files gave its path bar for the point of its search button. Qt measures some
+	objects from their own corner, which hold no point of the window."""
+	try:
+		if c.role(node) in _POINT_CONTAINER_ROLES and _isBareCover(c, node):
+			return True
+		return mustHold and not _holds(c, node, x, y)
+	except NodeGone:
+		return True
+
+
+def _shownChildAt(c, node: Node, x: int, y: int) -> Node | None:
+	"""The uppermost shown child of node holding x, y that is no bare cover, where the toolkit gave no
+	answer to use; None in an item, whose parts the toolkit alone knows, and where no child holds it."""
+	try:
+		if c.role(node) in _POINT_ITEM_ROLES:
+			return None
+		children = c.children(node)[:MAX_POINT_CHILDREN]
+	except NodeGone:
+		return None
+	for child in reversed(children):
+		try:
+			if _holds(c, child, x, y) and "showing" in c.states(child) and not _isBareCover(c, child):
+				return child
+		except NodeGone:
+			continue
 	return None
 
 
