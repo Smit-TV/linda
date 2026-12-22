@@ -213,3 +213,77 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	assert value["coveredFolder"] == "tiny-voca. Folder"
 	# An answer that does not hold the point gives way to the child that does.
 	assert value["searchButton"] == "Search Current Folder"
+
+
+WIDE_CODE = """
+from linuxPlatform.atspi import handler
+
+
+class Node:
+	def __init__(self, rect, children=()):
+		self.rect = rect
+		self.children = list(children)
+
+
+# 200 shown children, each with 200 grandchildren, none of which holds the point.
+wide = Node(
+	(0, 0, 1920, 1200),
+	[Node((0, 0, 1920, 1200), [Node((2000 + i, 0, 1, 1)) for i in range(200)]) for _ in range(200)],
+)
+
+
+class Client:
+	def __init__(self, toolkit):
+		self.toolkitName = toolkit
+		self.calls = 0
+
+	def toolkit(self, node):
+		return self.toolkitName
+
+	def children(self, node):
+		return node.children
+
+	def role(self, node):
+		return "filler"
+
+	def childCount(self, node):
+		return len(node.children)
+
+	def name(self, node):
+		return "named"
+
+	def extents(self, node):
+		self.calls += 1
+		return node.rect
+
+	def states(self, node):
+		return frozenset({"visible", "showing"})
+
+	def accessibleAtPoint(self, node, x, y):
+		return None
+
+
+result = {}
+for toolkit in ("gtk", "GTK", "Qt"):
+	client = Client(toolkit)
+	handler.client = lambda: client
+	found = handler._hitTest([wide], None, 500, 500)
+	result[toolkit] = [found is not None, client.calls]
+result["limit"] = getattr(handler, "MAX_POINT_WORK", 800)
+"""
+
+
+@pytest.mark.rigSession("x11")
+def test_aMissInAWideTreeLooksAtNoMoreNodesThanTheLookupsLimit(tmp_path: Path):
+	"""One lookup on NVDA's main thread, in a tree of 200 shown children of 200 children each, none of
+	which holds the point, made 40,000 calls for their extents. The whole lookup now has one limit."""
+	done = harness.runChild(tmp_path, WIDE_CODE)
+	done.assertClean()
+	value = done.value
+	limit = value["limit"]
+	for toolkit in ("gtk", "GTK", "Qt"):
+		found, calls = value[toolkit]
+		# The window itself, the deepest found.
+		assert found, toolkit
+		# The window's own extents, and one at most for each node the lookup looks at.
+		assert calls <= limit + 1, (toolkit, calls)

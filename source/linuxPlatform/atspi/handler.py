@@ -63,6 +63,26 @@ MAX_POINT_SEARCH = 400
 POINT_SEARCH_LEVELS = 5
 #: Nodes looked at, at most, in that looser search.
 MAX_POINT_LOOSE_SEARCH = 200
+#: Nodes one lookup of the object at a point looks at, at most, in all its searches together, the branches
+#: that miss included: each costs a call to the application, made on NVDA's main thread, and a wide tree
+#: would hold speech and keys back. Chromium's searches past a container fit in it.
+MAX_POINT_WORK = MAX_POINT_SEARCH + MAX_POINT_LOOSE_SEARCH + 200
+
+
+class _PointWork:
+	"""What one lookup of the object at a point may still look at."""
+
+	def __init__(self, limit: int = MAX_POINT_WORK) -> None:
+		self.left = limit
+
+	def take(self) -> bool:
+		"""Count one node looked at; False, and nothing counted, once the lookup has looked at its all."""
+		if self.left <= 0:
+			return False
+		self.left -= 1
+		return True
+
+
 #: The events that say an object has the focus, the state change only with detail1 set.
 _FOCUS_EVENTS = frozenset({"object:state-changed:focused", LEGACY_FOCUS_EVENT})
 
@@ -1165,8 +1185,10 @@ def _processAtPoint(x: int, y: int) -> int | None:
 
 
 def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node | None:
-	"""The deepest node at (x, y) in the first of windows that holds the point, the active one first."""
+	"""The deepest node at (x, y) in the first of windows that holds the point, the active one first: the
+	deepest found within MAX_POINT_WORK nodes looked at."""
 	c = client()
+	work = _PointWork()
 	if active is not None and active in windows:
 		windows = [active] + [w for w in windows if w != active]
 	for top in windows:
@@ -1184,7 +1206,7 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		except NodeGone:
 			uppermostFirst = False
 		if uppermostFirst:
-			node = _uppermostDescendantAt(c, top, x, y)
+			node = _uppermostDescendantAt(c, top, x, y, work)
 		try:
 			named = c.toolkit(top)
 		except NodeGone:
@@ -1195,6 +1217,8 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		# hold it, and its children are looked in first.
 		gtk4 = named == GTK4_TOOLKIT
 		for _ in range(64):
+			if not work.take():
+				break
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
 				# GTK 4's Files, showing icons, answers with an accessible already gone, which libatspi gives
@@ -1211,14 +1235,16 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 				if uppermostFirst and deeper is not None and _isBareCover(c, deeper):
 					deeper = None
 				if (deeper is None or deeper == node) and lookInside:
-					deeper = (gtk4 and _shownChildAt(c, node, x, y)) or _shownGrandchildAt(c, node, x, y)
+					deeper = (gtk4 and _shownChildAt(c, node, x, y, work)) or _shownGrandchildAt(
+						c, node, x, y, work
+					)
 			except NodeGone:
 				deeper = None
 			if deeper is None or deeper == node:
 				break
 			node = deeper
 		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
-			node = _controlPastContainer(c, top, node, x, y)
+			node = _controlPastContainer(c, top, node, x, y, work)
 		return node
 	return None
 
@@ -1236,7 +1262,7 @@ def _passedAtPoint(c, node: Node, x: int, y: int, mustHold: bool) -> bool:
 		return True
 
 
-def _shownChildAt(c, node: Node, x: int, y: int) -> Node | None:
+def _shownChildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | None:
 	"""The uppermost shown child of node holding x, y that is no bare cover, where the toolkit gave no
 	answer to use; None in an item, whose parts the toolkit alone knows, and where no child holds it."""
 	try:
@@ -1246,6 +1272,8 @@ def _shownChildAt(c, node: Node, x: int, y: int) -> Node | None:
 	except NodeGone:
 		return None
 	for child in reversed(children):
+		if not work.take():
+			return None
 		try:
 			if _holds(c, child, x, y) and "showing" in c.states(child) and not _isBareCover(c, child):
 				return child
@@ -1277,7 +1305,7 @@ def _holds(c, node: Node, x: int, y: int) -> bool:
 	)
 
 
-def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
+def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int, work: _PointWork) -> Node:
 	"""What is at x, y where the browser answered with answer, an unnamed container: the nearest ancestor
 	that is no unnamed container when answer holds nothing, below the web document; otherwise the deepest
 	shown node holding the point that is no unnamed container, looked for in answer, then in each of its
@@ -1316,6 +1344,9 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 				return None
 			if child == skip:
 				continue
+			if not work.take():
+				budget[0] = 0
+				return None
 			budget[0] -= 1
 			try:
 				holds = _holds(c, child, x, y)
@@ -1372,7 +1403,7 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 		except NodeGone:
 			continue
 		for child in reversed(children):
-			if budget[0] <= 0:
+			if budget[0] <= 0 or not work.take():
 				return answer
 			budget[0] -= 1
 			try:
@@ -1388,11 +1419,13 @@ def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int) -> Node:
 	return answer
 
 
-def _shownGrandchildAt(c, node: Node, x: int, y: int) -> Node | None:
+def _shownGrandchildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | None:
 	"""A shown grandchild of node holding x, y, the uppermost first, where the toolkit found no child
 	there: GTK 3 gives each page tab of a notebook the extents of its tab alone, and the page it holds
 	elsewhere, so GNOME Terminal's notebook answered nothing for a point of its terminal."""
 	for child in reversed(c.children(node)[:MAX_POINT_CHILDREN]):
+		if not work.take():
+			return None
 		try:
 			if "showing" not in c.states(child):
 				continue
@@ -1400,6 +1433,8 @@ def _shownGrandchildAt(c, node: Node, x: int, y: int) -> Node | None:
 		except NodeGone:
 			continue
 		for grandchild in reversed(grandchildren):
+			if not work.take():
+				return None
 			try:
 				extents = c.extents(grandchild)
 				if not extents or not (
@@ -1419,7 +1454,7 @@ def _isBareCover(c, node: Node) -> bool:
 	return not c.childCount(node) and not c.name(node)
 
 
-def _uppermostDescendantAt(c, node: Node, x: int, y: int) -> Node:
+def _uppermostDescendantAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node:
 	"""The deepest node below node reached through the uppermost shown child holding x, y at each step,
 	which is the last such child in the toolkit's order; node itself when none of its children holds it.
 
@@ -1437,6 +1472,8 @@ def _uppermostDescendantAt(c, node: Node, x: int, y: int) -> Node:
 		except NodeGone:
 			return node
 		for child in reversed(children):
+			if not work.take():
+				return node
 			try:
 				extents = c.extents(child)
 				if not extents or not (
