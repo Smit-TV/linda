@@ -162,10 +162,22 @@ def test_trackingFollowsTheMovesTheExtensionSendsOnceItHasThemAndStopsThemOnLeav
 		extension.version = 2
 		result["watched"] = until(lambda: extension.watchers)
 		extension.move(100, 200)
-		# Where NVDA last put the pointer through linda-keyd is its own move.
-		pointer._helperAt = (300, 400)
+		# The move to where NVDA put the pointer through linda-keyd is its own, once: moved away and back
+		# by hand, the pointer's moves are the user's.
+		pointer._helperAt = pointer._expectedMove = (300, 400)
 		extension.move(300, 400)
-		result["delivered"] = until(lambda: len(delivered) == 2)
+		until(lambda: len(delivered) == 2)
+		extension.move(500, 600)
+		until(lambda: len(delivered) == 3)
+		extension.move(300, 400)
+		until(lambda: len(delivered) == 4)
+		# NVDA puts it there again, and the user moves it elsewhere before GNOME Shell tells of the move:
+		# the wait for NVDA's move ends, and the user's move back is the user's.
+		pointer._expectedMove = (300, 400)
+		extension.move(700, 800)
+		until(lambda: len(delivered) == 5)
+		extension.move(300, 400)
+		result["delivered"] = until(lambda: len(delivered) == 6)
 		result["moves"] = delivered
 		result["message"] = WM_MOUSEMOVE
 		watcher.stop()
@@ -177,7 +189,14 @@ def test_trackingFollowsTheMovesTheExtensionSendsOnceItHasThemAndStopsThemOnLeav
 	assert value["watched"]
 	assert value["delivered"]
 	message = value["message"]
-	assert value["moves"] == [[message, 100, 200, False], [message, 300, 400, True]]
+	assert value["moves"] == [
+		[message, 100, 200, False],
+		[message, 300, 400, True],
+		[message, 500, 600, False],
+		[message, 300, 400, False],
+		[message, 700, 800, False],
+		[message, 300, 400, False],
+	]
 	# Asked again every second here, and let go of once.
 	assert value["calls"][0] == "WatchPointer"
 	assert value["calls"][-1] == "UnwatchPointer"

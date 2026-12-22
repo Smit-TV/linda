@@ -78,6 +78,10 @@ _lock = threading.Lock()
 _display = None
 #: Where NVDA last put the pointer through linda-keyd, on the screen, which a relative move goes from.
 _helperAt: tuple[int, int] | None = None
+#: Where NVDA last put the pointer through linda-keyd, until GNOME Shell tells of a move: the first move
+#: there is NVDA's own, once, and any other move ends the wait, so that the user's own move back to that
+#: place is the user's.
+_expectedMove: tuple[int, int] | None = None
 #: (deadline, kind, detail) of each event sent here whose echo has not come: kind "button" with the X
 #: button pressed or released, or "motion".
 _echoes: deque[tuple[float, str, int]] = deque()
@@ -184,15 +188,15 @@ def fromHelperRange(x: int, y: int, bounds: tuple[int, int, int, int]) -> tuple[
 
 def _helperMove(source, x: int, y: int, bounds: tuple[int, int, int, int]) -> None:
 	"""Put the pointer at the pixel x, y; call with _lock held."""
-	global _helperAt
+	global _helperAt, _expectedMove
 	helperX, helperY = toHelperRange(x, y, bounds)
 	source.pointerMove(helperX, helperY)
-	_helperAt = fromHelperRange(helperX, helperY, bounds)
+	_helperAt = _expectedMove = fromHelperRange(helperX, helperY, bounds)
 
 
 def _helperMouseEvent(flags: int, dx: int, dy: int, data: int) -> None:
 	"""What user32.mouse_event does, through linda-keyd: the move, then each button in Windows' order."""
-	global _helperAt
+	global _helperAt, _expectedMove
 	source = _requireHelper()
 	with _lock:
 		if flags & MOUSEEVENTF_MOVE:
@@ -201,7 +205,7 @@ def _helperMouseEvent(flags: int, dx: int, dy: int, data: int) -> None:
 				x = min(max(int(dx), 0), keydClient.POINTER_MAX)
 				y = min(max(int(dy), 0), keydClient.POINTER_MAX)
 				source.pointerMove(x, y)
-				_helperAt = fromHelperRange(x, y, bounds)
+				_helperAt = _expectedMove = fromHelperRange(x, y, bounds)
 			elif dx or dy:
 				if _helperAt is None:
 					# Where the user's own mouse left the pointer cannot be learnt here.
@@ -703,7 +707,8 @@ class ShellWatcher:
 	"""Follows the pointer in a GNOME Wayland session, through the moves Linda's GNOME Shell extension
 	sends (shellWindows.PointerWatch), and hands each to deliver as Watcher does on the X display.
 
-	A move to where NVDA last put the pointer through linda-keyd is NVDA's own. No program but GNOME Shell
+	The first move after NVDA put the pointer through linda-keyd is NVDA's own when it is to that place,
+	and no later one: the user's own mouse may take the pointer away and back. No program but GNOME Shell
 	hears the buttons there, so presses and releases are not handed on.
 	"""
 
@@ -720,7 +725,9 @@ class ShellWatcher:
 		self._watch.stop()
 
 	def _moved(self, x: int, y: int) -> None:
-		self._deliver(WM_MOUSEMOVE, x, y, _helperAt == (x, y))
+		global _expectedMove
+		expected, _expectedMove = _expectedMove, None
+		self._deliver(WM_MOUSEMOVE, x, y, expected == (x, y))
 
 
 _watcher: Watcher | ShellWatcher | None = None
