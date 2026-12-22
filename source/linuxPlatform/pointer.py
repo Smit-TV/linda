@@ -703,6 +703,17 @@ class Watcher:
 			log.exception("Handing a mouse event to NVDA")
 
 
+def _brightnessWanted() -> bool:
+	"""Whether audio coordinates sound the brightness under the pointer as it moves."""
+	try:
+		import config
+
+		mouse = config.conf["mouse"]
+		return bool(mouse["audioCoordinatesOnMouseMove"] and mouse["audioCoordinates_detectBrightness"])
+	except Exception:  # noqa: BLE001
+		return False
+
+
 class ShellWatcher:
 	"""Follows the pointer in a GNOME Wayland session, through the moves Linda's GNOME Shell extension
 	sends (shellWindows.PointerWatch), and hands each to deliver as Watcher does on the X display.
@@ -716,7 +727,7 @@ class ShellWatcher:
 		from linuxPlatform import shellWindows
 
 		self._deliver = deliver
-		self._watch = shellWindows.PointerWatch(self._moved)
+		self._watch = shellWindows.PointerWatch(self._moved, _brightnessWanted)
 
 	def start(self) -> None:
 		self._watch.start()

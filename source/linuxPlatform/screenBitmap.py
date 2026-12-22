@@ -168,28 +168,23 @@ def pointerPixel(x: int, y: int) -> RGBQuad | None:
 	"""The pixel under the pointer at x, y on the desktop, which audio coordinates sound as brightness where
 	no area of the screen can be read: in a Wayland session only GNOME Shell may read the screen, and
 	Linda's extension gives the pixel under the pointer and no other, so the blur factor counts for nothing
-	there. None when the extension does not answer, or is one from before it gave the colour, or gave the
-	colour at another place, the pointer having moved on since x, y: audio coordinates then play at full
-	volume rather than stopping the mouse from being followed, or sounding another place's brightness.
+	there. It is asked for as the pointer moves, off NVDA's main thread, which never waits on GNOME Shell
+	more than shellWindows.COLOUR_WAIT_SECONDS. None when the extension gave no colour at x, y, or none in
+	time: it does not answer, or the pointer moved on before it did, or GNOME Shell is busy. Audio
+	coordinates then play at full volume rather than sounding another place's brightness, and the mouse is
+	followed on.
 
 	:raise NoLinuxImplementation: outside a Wayland session, which reads an area through
 		ScreenBitmap.captureImage.
 	"""
 	if not displayServer.isWayland():
 		raise NoLinuxImplementation("the pixel under the pointer", "this is not a Wayland session")
-	from logHandler import log
-
 	from linuxPlatform import shellWindows
 
-	try:
-		atX, atY, (red, green, blue) = shellWindows.pointerColor()
-	except shellWindows.NotAvailable as e:
-		log.debug(
-			f"Linda's GNOME Shell extension, version 2 or later, gives no colour under the pointer: {e}"
-		)
+	rgb = shellWindows.colourAt(x, y)
+	if rgb is None:
 		return None
-	if (atX, atY) != (x, y):
-		return None
+	red, green, blue = rgb
 	return RGBQuad(blue, green, red)
 
 

@@ -62,8 +62,11 @@ class Extension:
 		self.calls = []
 		self.watchers = []
 		self.color = (0, 0, 0)
-		#: Where GetPointerColor says the pointer is.
+		#: Where GetPointerColor says the pointer is: where it last moved, unless colorPlace says otherwise.
 		self.place = (5, 6)
+		self.colorPlace = None
+		#: Seconds GetPointerColor takes to answer, as from a busy GNOME Shell.
+		self.colorDelay = 0
 		self._context = GLib.MainContext.new()
 		self._loop = GLib.MainLoop.new(self._context, False)
 		ready = threading.Event()
@@ -102,7 +105,13 @@ class Extension:
 			self.watchers.remove(sender)
 			invocation.return_value(None)
 		elif method == "GetPointerColor":
-			invocation.return_value(GLib.Variant("(iiyyy)", (*self.place, *self.color)))
+			reply = GLib.Variant("(iiyyy)", (*(self.colorPlace or self.place), *self.color))
+			if not self.colorDelay:
+				invocation.return_value(reply)
+			else:
+				later = GLib.timeout_source_new(int(self.colorDelay * 1000))
+				later.set_callback(lambda *args: invocation.return_value(reply) or GLib.SOURCE_REMOVE)
+				later.attach(self._context)
 		else:
 			invocation.return_value(GLib.Variant("(ii)", (5, 6)))
 
@@ -120,12 +129,28 @@ class Extension:
 			self.connection.flush_sync(None)
 
 	def move(self, x, y):
+		self.place = (x, y)
 		for watcher in self.watchers:
 			self.connection.emit_signal(
 				watcher, shellWindows.OBJECT_PATH, shellWindows.INTERFACE, "PointerMoved",
 				GLib.Variant("(ii)", (x, y)),
 			)
 		self.connection.flush_sync(None)
+
+
+def watchingColours(extension):
+	"""A PointerWatch that wants the colour under the pointer, once the extension sends it moves."""
+	watch = shellWindows.PointerWatch(lambda x, y: None, lambda: True)
+	watch.start()
+	assert until(lambda: extension.watchers)
+	return watch
+
+
+def movedTo(extension, x, y, color):
+	"""Move the pointer to x, y over color, and wait for the colour there to be heard."""
+	extension.color = color
+	extension.move(x, y)
+	assert until(lambda: shellWindows.colourAt(x, y) == color)
 
 
 def until(condition, seconds=5):
@@ -497,6 +522,7 @@ def test_anUnnamedStageStillEndsTheClimbUnderThePointer(tmp_path: Path):
 	assert value["overview"] is None
 
 
+@pytest.mark.rigSession("x11")
 def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensionGivesIt(tmp_path: Path):
 	value = run(
 		tmp_path,
@@ -510,12 +536,12 @@ def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensi
 		from linuxPlatform.screenBitmap import ScreenBitmap
 
 		extension = Extension(version=2)
+		watch = watchingColours(extension)
 		result = {}
-		extension.color = (0xFF, 0x80, 0x40)
+		movedTo(extension, 5, 6, (0xFF, 0x80, 0x40))
 		pixel = screenBitmap.pointerPixel(5, 6)
 		result["pixel"] = [pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue]
 		result["brightness"] = screenBitmap.rgbPixelBrightness(pixel)
-		extension.place = (0, 0)
 
 		beeps = []
 		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
@@ -523,9 +549,10 @@ def test_audioCoordinatesSoundTheBrightnessOfThePixelUnderThePointerAsTheExtensi
 		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
 		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
 		for color in [(0, 0, 0), (255, 255, 255)]:
-			extension.color = color
+			movedTo(extension, 0, 0, color)
 			mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 3)
 		result["beeps"] = beeps
+		watch.stop()
 		""",
 	)
 	assert value["pixel"] == [0xFF, 0x80, 0x40]
@@ -579,21 +606,26 @@ def test_audioCoordinatesSoundNoColourTakenWhereThePointerHasMovedOnTo(tmp_path:
 		from linuxPlatform.screenBitmap import ScreenBitmap
 
 		extension = Extension(version=2)
+		watch = watchingColours(extension)
 		beeps = []
 		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
 		mouseHandler.scrBmpObj = ScreenBitmap(1, 1)
 		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
 		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
-		extension.color = (0, 0, 0)
-		# Asked for the tone at 0, 0, the extension gives a black pixel at 1200, 900.
-		extension.place = (1200, 900)
+		# The pointer moved to 0, 0, and the extension gives a black pixel at 1200, 900.
+		extension.colorPlace = (1200, 900)
+		movedTo(extension, 1200, 900, (0, 0, 0))
+		extension.move(0, 0)
+		until(lambda: shellWindows.colourAt(0, 0) is not None, 0.5)
 		mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 0)
 		# A desktop from -1920, 0, 3200 wide: the event at -1920, 10, at its left edge.
-		extension.place = (-1920, 10)
+		extension.colorPlace = None
+		movedTo(extension, -1920, 10, (0, 0, 0))
 		mouseHandler.playAudioCoordinates(-1920, 10, 3200, 1080, wx.Point(-1920, 0), True, 0)
-		extension.place = (1000, 10)
-		mouseHandler.playAudioCoordinates(-1920, 10, 3200, 1080, wx.Point(-1920, 0), True, 0)
+		# An event at -1920, 20, of which the extension gave nothing.
+		mouseHandler.playAudioCoordinates(-1920, 20, 3200, 1080, wx.Point(-1920, 0), True, 0)
 		result = {"beeps": beeps}
+		watch.stop()
 		""",
 	)
 	assert value["beeps"] == [
@@ -603,3 +635,74 @@ def test_audioCoordinatesSoundNoColourTakenWhereThePointerHasMovedOnTo(tmp_path:
 		[0, 0],
 		[85, 0],
 	]
+
+
+@pytest.mark.rigSession("x11")
+def test_aBusyShellsColourHoldsNoMouseEventBackAndALateOneIsDropped(tmp_path: Path):
+	"""GNOME Shell answers the colour half a second late: NVDA's main thread waits no longer than
+	COLOUR_WAIT_SECONDS for it and plays the tone at full volume, and the answer, later than
+	COLOUR_AGE_SECONDS, is not taken for the colour there afterwards."""
+	value = run(
+		tmp_path,
+		"""
+		import wx
+
+		import config
+		import mouseHandler
+		import tones
+		from linuxPlatform.screenBitmap import ScreenBitmap
+
+		shellWindows.COLOUR_AGE_SECONDS = 0.2
+		extension = Extension(version=2)
+		watch = watchingColours(extension)
+		beeps = []
+		tones.beep = lambda pitch, length, left, right: beeps.append([left, right])
+		mouseHandler.scrBmpObj = ScreenBitmap(1, 1)
+		config.conf["mouse"]["audioCoordinates_minVolume"] = 0.0
+		config.conf["mouse"]["audioCoordinates_maxVolume"] = 1.0
+		extension.color = (0, 0, 0)
+		extension.colorDelay = 0.5
+		extension.move(0, 0)
+		until(lambda: "GetPointerColor" in extension.calls)
+		began = time.monotonic()
+		mouseHandler.playAudioCoordinates(0, 0, 1280, 1024, wx.Point(0, 0), True, 0)
+		result = {"took": time.monotonic() - began, "beeps": list(beeps)}
+		time.sleep(0.8)
+		result["late"] = shellWindows.colourAt(0, 0)
+		watch.stop()
+		""",
+	)
+	assert value["took"] < 0.2
+	# Played at once, at full volume, without the black that came too late.
+	assert value["beeps"] == [[85, 0]]
+	assert value["late"] is None
+
+
+@pytest.mark.rigSession("x11")
+def test_theColourIsNotAskedForWhileAudioCoordinatesDoNotSoundTheBrightness(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import config
+		from linuxPlatform import pointer
+
+		config.conf["mouse"]["audioCoordinatesOnMouseMove"] = False
+		extension = Extension(version=2)
+		delivered = []
+		watcher = pointer.ShellWatcher(lambda *event: delivered.append(event))
+		watcher.start()
+		until(lambda: extension.watchers)
+		extension.move(10, 10)
+		until(lambda: len(delivered) == 1)
+		result = {"withoutAudio": "GetPointerColor" in extension.calls}
+		config.conf["mouse"]["audioCoordinatesOnMouseMove"] = True
+		config.conf["mouse"]["audioCoordinates_detectBrightness"] = True
+		extension.move(20, 20)
+		until(lambda: len(delivered) == 2)
+		until(lambda: "GetPointerColor" in extension.calls, 1)
+		result["withBrightness"] = "GetPointerColor" in extension.calls
+		watcher.stop()
+		""",
+	)
+	assert value["withoutAudio"] is False
+	assert value["withBrightness"] is True

@@ -14,8 +14,8 @@ moves is mapped onto. Without the extension, or outside GNOME, nothing here answ
 that need it say why.
 
 From version 2 of its interface the extension also sends the pointer's moves to Linda alone once it has
-asked (PointerWatch), which mouse tracking follows, and gives the colour of the pixel under the pointer
-(pointerColor), which audio coordinates sound as brightness.
+asked (PointerWatch), which mouse tracking follows, and gives the colour of the pixel under the pointer,
+which PointerWatch asks for as the pointer moves and audio coordinates sound as brightness (colourAt).
 
 A window's place in AT-SPI's space for it is found from its top-level accessible's own extents there,
 which match one of the rectangles GNOME Shell gives (spaceOrigin). Measured under GNOME Shell 51 by
@@ -27,6 +27,7 @@ top-level is the size of its buffer and its document that of its frame, which ag
 import dataclasses
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 
 from logHandler import log
@@ -61,6 +62,14 @@ WATCH_VERSION = 2
 WATCH_RETRY_SECONDS = 5
 #: Seconds stopping waits for the thread the moves are heard on.
 WATCH_STOP_SECONDS = 2.0
+#: Seconds the colour the extension gave at a place stays that place's, and a question for one is waited
+#: on: a later answer is dropped.
+COLOUR_AGE_SECONDS = 1.0
+#: Seconds NVDA's main thread waits, at most, for the colour at a place asked for and not yet answered,
+#: which audio coordinates otherwise play without.
+COLOUR_WAIT_SECONDS = 0.03
+#: Colours kept, the latest last.
+COLOUR_SAMPLES = 8
 #: The message bus, whose NameOwnerChanged says when GNOME Shell's name changes hands.
 DBUS_NAME = "org.freedesktop.DBus"
 DBUS_PATH = "/org/freedesktop/DBus"
@@ -187,13 +196,76 @@ def pointer() -> tuple[int, int]:
 	return x, y
 
 
-def pointerColor() -> tuple[int, int, tuple[int, int, int]]:
-	"""Where the pointer is on the screen, and the red, green and blue of the pixel under it.
+class _Colours:
+	"""The colours under the pointer the extension gave, each at the place it gave with it, asked for from
+	PointerWatch's thread as the pointer moves, without waiting, so that audio coordinates on NVDA's main
+	thread find the colour at a mouse event's place without asking GNOME Shell there."""
 
-	:raise NotAvailable: the extension does not answer, or is one older than WATCH_VERSION.
-	"""
-	x, y, red, green, blue = _call("GetPointerColor", "(iiyyy)")
-	return x, y, (red, green, blue)
+	def __init__(self) -> None:
+		self._condition = threading.Condition()
+		#: (x, y, (red, green, blue), when given).
+		self._samples: deque[tuple[int, int, tuple[int, int, int], float]] = deque(maxlen=COLOUR_SAMPLES)
+		#: The places asked for and not yet answered, with when.
+		self._asked: dict[tuple[int, int], float] = {}
+
+	def asking(self, x: int, y: int) -> float:
+		now = time.monotonic()
+		with self._condition:
+			for place, when in list(self._asked.items()):
+				if now - when > COLOUR_AGE_SECONDS:
+					del self._asked[place]
+			self._asked[(x, y)] = now
+		return now
+
+	def answered(
+		self,
+		asked: tuple[int, int],
+		since: float,
+		at: tuple[int, int] | None,
+		rgb: tuple[int, int, int] | None,
+	) -> None:
+		"""The answer to the question for asked, put since; at and rgb None when it failed. An answer later
+		than COLOUR_AGE_SECONDS is dropped."""
+		now = time.monotonic()
+		with self._condition:
+			if self._asked.get(asked) == since:
+				del self._asked[asked]
+			if at is not None and rgb is not None and now - since <= COLOUR_AGE_SECONDS:
+				self._samples.append((at[0], at[1], rgb, now))
+			self._condition.notify_all()
+
+	def at(self, x: int, y: int, wait: float = COLOUR_WAIT_SECONDS) -> tuple[int, int, int] | None:
+		"""The colour the extension gave at x, y no longer than COLOUR_AGE_SECONDS ago; waited for up to
+		wait while a question for that place is unanswered, and None otherwise."""
+
+		def found() -> tuple[int, int, int] | None:
+			now = time.monotonic()
+			for sampleX, sampleY, rgb, when in reversed(self._samples):
+				if (sampleX, sampleY) == (x, y) and now - when <= COLOUR_AGE_SECONDS:
+					return rgb
+			return None
+
+		with self._condition:
+			rgb = found()
+			if rgb is None and (x, y) in self._asked:
+				self._condition.wait_for(lambda: found() is not None or (x, y) not in self._asked, wait)
+				rgb = found()
+			return rgb
+
+	def clear(self) -> None:
+		with self._condition:
+			self._samples.clear()
+			self._asked.clear()
+			self._condition.notify_all()
+
+
+_colours = _Colours()
+
+
+def colourAt(x: int, y: int) -> tuple[int, int, int] | None:
+	"""The red, green and blue under the pointer at x, y on the screen, as the extension gave them as the
+	pointer moved there; None when it gave none there, or none in time, without asking GNOME Shell."""
+	return _colours.at(x, y)
 
 
 class PointerWatch:
@@ -208,10 +280,15 @@ class PointerWatch:
 	bus.
 	"""
 
-	def __init__(self, onMove: Callable[[int, int], object]) -> None:
+	def __init__(
+		self, onMove: Callable[[int, int], object], wantsColour: Callable[[], bool] | None = None
+	) -> None:
+		"""wantsColour: whether the colour under the pointer is wanted now, asked as each move comes; it
+		is then asked of the extension without waiting, for colourAt."""
 		from gi.repository import GLib
 
 		self._onMove = onMove
+		self._wantsColour = wantsColour
 		self._context = GLib.MainContext.new()
 		self._loop = GLib.MainLoop.new(self._context, False)
 		self._thread = threading.Thread(target=self._run, name="lindaShellPointer", daemon=True)
@@ -345,12 +422,46 @@ class PointerWatch:
 	def _onReady(self, *args) -> None:
 		self._watch()
 
-	def _onMoved(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+	def _onMoved(self, connection, _sender, _path, _interface, _signal, parameters) -> None:
 		x, y = parameters.unpack()
+		try:
+			if self._wantsColour is not None and self._wantsColour():
+				self._askColour(connection, x, y)
+		except Exception:
+			log.exception("Asking for the colour under the pointer")
 		try:
 			self._onMove(x, y)
 		except Exception:
 			log.exception("Handing the pointer's move to NVDA")
+
+	def _askColour(self, connection, x: int, y: int) -> None:
+		"""Ask the extension for the colour under the pointer, at x, y as it moved there, without waiting:
+		the answer comes on this thread."""
+		from gi.repository import Gio, GLib
+
+		since = _colours.asking(x, y)
+
+		def done(bus, result) -> None:
+			try:
+				atX, atY, red, green, blue = bus.call_finish(result).unpack()
+			except GLib.Error as e:
+				log.debug(f"Linda's GNOME Shell extension gave no colour under the pointer: {e.message}")
+				_colours.answered((x, y), since, None, None)
+				return
+			_colours.answered((x, y), since, (atX, atY), (red, green, blue))
+
+		connection.call(
+			BUS_NAME,
+			OBJECT_PATH,
+			INTERFACE,
+			"GetPointerColor",
+			None,
+			GLib.VariantType("(iiyyy)"),
+			Gio.DBusCallFlags.NO_AUTO_START,
+			TIMEOUT_MS,
+			None,
+			done,
+		)
 
 
 def matchWindow(
