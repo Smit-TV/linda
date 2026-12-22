@@ -9,10 +9,20 @@ both for Linda on the session bus, so that on GNOME Linda can move the mouse to 
 It only answers questions: it does not move the pointer, which Linda does through linda-keyd, and does not
 read what is typed. It runs in the user's session only, not on the lock screen.
 
-## Install
+It has been tested on GNOME Shell 51 (51.2), the only version `metadata.json` lists.
 
-This puts the extension in your own GNOME Shell extensions folder from the source tree. How Linda's
-packages will ship it is being agreed in [#232](https://github.com/getlinda/linda/issues/232).
+## Packages
+
+Linda's native packages ship it as the optional subpackage `linda-gnome-shell-extension`. The extension is
+only `extension.js` and `metadata.json`, with no schema to compile and no installer: a package copies
+`linda@getlinda.github.io/` as it is to `/usr/share/gnome-shell/extensions/linda@getlinda.github.io/`.
+It is installed disabled, and nothing is written to the dconf defaults or a user's home: each user turns
+it on for their own session with `gnome-extensions enable linda@getlinda.github.io`, or in Extensions.
+
+## Install from a checkout
+
+To test from the source tree, this puts the extension in your own GNOME Shell extensions folder, where it
+takes the place of a packaged one.
 
 ```bash
 gnome-extensions pack --force --out-dir /tmp gnome-shell-extension/linda@getlinda.github.io
@@ -39,6 +49,7 @@ On the bus name `org.gnome.Shell`, object `/org/gnome/Shell/Extensions/Linda`, i
   it is seen), `buffer` (the whole surface, shadows included) and `client` (without the window manager's
   decorations), as `(x, y, width, height)` in the desktop's logical pixels.
 * `GetPointer() -> (i, i)`: where the pointer is.
-* `Version` (`u`): the interface's version, now 1.
+* `Version` (`u`): the interface's version, now 1. It is the extension's `version` in `metadata.json`,
+  so the two change together: each change to the interface raises it.
 
 Linda's side is `source/linuxPlatform/shellWindows.py`.

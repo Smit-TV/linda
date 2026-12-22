@@ -28,8 +28,6 @@ import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const OBJECT_PATH = '/org/gnome/Shell/Extensions/Linda';
-// The version of the interface, which Linda asks to know what it may call.
-const INTERFACE_VERSION = 1;
 
 const INTERFACE = `
 <node>
@@ -80,8 +78,14 @@ function describe(window, activeWorkspace) {
 }
 
 class LindaService {
+    constructor(version) {
+        this._version = version;
+    }
+
+    // The version of the interface, which Linda asks to know what it may call. It is the extension's
+    // own version in metadata.json, so that the two are always changed together.
     get Version() {
-        return INTERFACE_VERSION;
+        return this._version;
     }
 
     GetWindows() {
@@ -101,7 +105,7 @@ class LindaService {
 
 export default class LindaExtension extends Extension {
     enable() {
-        this._service = Gio.DBusExportedObject.wrapJSObject(INTERFACE, new LindaService());
+        this._service = Gio.DBusExportedObject.wrapJSObject(INTERFACE, new LindaService(this.metadata.version));
         this._service.export(Gio.DBus.session, OBJECT_PATH);
     }
 
