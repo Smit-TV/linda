@@ -136,6 +136,186 @@ def test_theKernelSourceSendsThePointerOnlyOnceGrantedAndForgetsButtonsTheHelper
 	assert value["withoutFeature"] == [False, []]
 
 
+#: In the child: a kernel source on a socket pair whose buffer the test fills, as a helper that stops
+#: reading does, and what the helper's end has had of the pointer's messages.
+BLOCKED_SOURCE = """
+import os
+import socket
+import threading
+import time
+
+from linuxPlatform.keys import kernel, keydClient
+
+FILLER = bytes(200)
+
+
+def welcome():
+	return keydClient.Welcome(1, keydClient.FEATURE_WAIT | keydClient.FEATURE_POINTER, 0.1, 0.5, 2.0, 1.0)
+
+
+def connected():
+	mine, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+	mine.setblocking(False)
+	peer.setblocking(False)
+	return kernel.KernelKeySource(mine, welcome()), mine, peer
+
+
+def drain(source):
+	while source._commands:
+		source._commands.popleft()()
+
+
+def fill(mine):
+	\"\"\"Send until the connection takes no more, as when the helper does not read.\"\"\"
+	while True:
+		try:
+			mine.send(FILLER)
+		except BlockingIOError:
+			return
+
+
+def pointerMessages(peer):
+	\"\"\"The POINTER_ messages the helper's end has, read as the helper reads again; the filler and the
+	heartbeats left out.\"\"\"
+	got = []
+	while True:
+		try:
+			data = peer.recv(256)
+		except BlockingIOError:
+			return got
+		if not data:
+			got.append("closed")
+			return got
+		if data[0] in (0x09, 0x0A):
+			got.append(list(data))
+"""
+
+
+@pytest.mark.rigSession("x11")
+def test_aReleaseTheConnectionDidNotTakeGoesOnceItDoesAndAMoveWaitsBehindIt(tmp_path: Path):
+	"""A click: the press goes and the helper says it is down, then the connection takes nothing more, as
+	when the helper has stopped reading for a moment. The release waits, with a move behind it that would
+	otherwise drag, and both go in order once the connection is writable again."""
+	value = run(
+		tmp_path,
+		"""
+		source, mine, peer = connected()
+		source.pointerButton(keydClient.POINTER_LEFT, True)
+		drain(source)
+		source._onMessage(keydClient.Pointed(1, keydClient.POINTED_OUT), 0.0)
+		result = {"press": pointerMessages(peer)}
+		fill(mine)
+		source.pointerButton(keydClient.POINTER_LEFT, False)
+		source.pointerMove(10, 20)
+		source.pointerMove(30, 40)
+		drain(source)
+		result["whileBlocked"] = [
+			source.isPointerButtonDown(keydClient.POINTER_LEFT),
+			[entry[0] for entry in source._pointQueue],
+			source._lost,
+		]
+		# The helper reads again; the connection is writable, and what waited goes.
+		result["afterReading"] = pointerMessages(peer)
+		source._sendPointQueue()
+		result["sent"] = pointerMessages(peer)
+		result["after"] = [list(source._pointQueue), source._pointWaitingSince, source._lost]
+		""",
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value["press"] == [[0x0A, 1, 0, 0, 0, 1, 1]]
+	# NVDA has the button up as asked, and the release waits to go, with the last move behind it.
+	assert value["whileBlocked"] == [False, ["button", "move"], False]
+	assert value["afterReading"] == []
+	assert value["sent"] == [
+		[0x0A, 2, 0, 0, 0, 1, 0],
+		# The move to 10, 20, tag 3, gave its place to the last one.
+		[0x09, 4, 0, 0, 0, 30, 0, 40, 0],
+	]
+	assert value["after"] == [[], None, False]
+
+
+@pytest.mark.rigSession("x11")
+def test_unlockingAHeldButtonGoesThroughTheSourcesOwnLoopOnceTheConnectionIsWritable(tmp_path: Path):
+	"""The left button lock: the press holds the button, then the unlock's release finds the connection
+	full. The source's own loop goes on, and sends the release itself as the connection takes it again,
+	without anything else to wake it."""
+	value = run(
+		tmp_path,
+		"""
+		source, mine, peer = connected()
+		source.pointerButton(keydClient.POINTER_LEFT, True)
+		drain(source)
+		source._onMessage(keydClient.Pointed(1, keydClient.POINTED_OUT), 0.0)
+		pointerMessages(peer)
+		fill(mine)
+		now = time.monotonic()
+		source._lastEcho = source._nextBeat = now
+		loop = threading.Thread(target=source._serve, daemon=True)
+		loop.start()
+		source.pointerButton(keydClient.POINTER_LEFT, False)
+		time.sleep(0.3)
+		result = {"queued": [entry[0] for entry in source._pointQueue], "loopAlive": loop.is_alive()}
+		got = []
+		deadline = time.monotonic() + 1.5
+		while time.monotonic() < deadline and not got:
+			got = pointerMessages(peer)
+			time.sleep(0.02)
+		result["sent"] = got
+		result["queuedAfter"] = list(source._pointQueue)
+		source._stopping = True
+		os.write(source._wakeWrite, b"x")
+		loop.join(2)
+		result["lost"] = source._lost
+		""",
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value["queued"] == ["button"]
+	assert value["loopAlive"] is True
+	assert value["sent"] == [[0x0A, 2, 0, 0, 0, 1, 0]]
+	assert value["queuedAfter"] == []
+	assert value["lost"] is False
+
+
+@pytest.mark.rigSession("x11")
+def test_aReleaseThatNeverGoesGivesTheHelperUpSoThatItReleasesTheButton(tmp_path: Path):
+	"""While the connection takes nothing for as long as the helper waits on silence, the source gives
+	the helper up and closes the connection, which makes the helper release every button it holds."""
+	value = run(
+		tmp_path,
+		"""
+		source, mine, peer = connected()
+		source.pointerButton(keydClient.POINTER_RIGHT, True)
+		drain(source)
+		source._onMessage(keydClient.Pointed(1, keydClient.POINTED_OUT), 0.0)
+		pointerMessages(peer)
+		fill(mine)
+		source.pointerButton(keydClient.POINTER_RIGHT, False)
+		drain(source)
+		since = source._pointWaitingSince
+		result = {"before": source._pointerDue(since + 1.0) == since + 2.0, "lostBefore": source._lost}
+		source._pointerDue(since + 2.0)
+		result["lost"] = source._lost
+		result["queue"] = list(source._pointQueue)
+		closed = False
+		while True:
+			try:
+				data = peer.recv(256)
+			except BlockingIOError:
+				break
+			if not data:
+				closed = True
+				break
+		result["closed"] = closed
+		""",
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value["before"] is True
+	assert value["lostBefore"] is False
+	assert value["lost"] is True
+	assert value["queue"] == []
+	assert value["closed"] is True
+
+
 @pytest.mark.rigSession("x11")
 def test_everyPixelOfTheDesktopMapsOntoTheHelpersAxesAndBack(tmp_path: Path):
 	value = run(
