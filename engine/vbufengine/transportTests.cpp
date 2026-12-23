@@ -47,6 +47,9 @@ struct Fake {
 	std::atomic<int> delayed{}, childTimeouts{};
 	std::atomic<bool> holdParent{};
 	std::promise<Message> parentCall;
+	std::atomic<bool> checkRetryOrder{};
+	std::atomic<int> rootRoles{};
+	std::promise<Message> childList, childProbe;
 	vector<Message> pendingRegistration;
 	Message held;
 	std::atomic<bool> verifyPipeline{};
@@ -83,6 +86,17 @@ struct Fake {
 		}
 		bool root = path == DOC || path == SIBLING;
 		++calls;
+		if (checkRetryOrder) {
+			if (root && member == "GetRole" && ++rootRoles == 1) return;
+			if (root && member == "GetChildren") {
+				childList.set_value(Message(static_cast<GDBusMessage*>(g_object_ref(call)), g_object_unref));
+				return;
+			}
+			if (!root && member == "GetMatches") {
+				childProbe.set_value(Message(static_cast<GDBusMessage*>(g_object_ref(call)), g_object_unref));
+				return;
+			}
+		}
 		if (member == "RegisterEvent") {
 			++registrations;
 			// All event classes must be registered in one round trip.
@@ -390,6 +404,27 @@ void testFifo(const string& address) {
 	worker.join();
 }
 
+void testRetryOrder(const string& address) {
+	Application app(address, "unix:abstract=linda-no-such-peer");
+	app.fake->checkRetryOrder = true;
+	auto list = app.fake->childList.get_future();
+	auto probe = app.fake->childProbe.get_future();
+	auto render = std::async(std::launch::async, [&] { return app.fake->render(); });
+	until([&] { return app.fake->rootRoles == 1; });
+	assert(list.wait_for(1s) == std::future_status::ready);
+	// Stagger two requests with 1 s deadlines. The first GetRole times out
+	// while the child's heavy collection probe is the only pending call.
+	std::this_thread::sleep_for(500ms);
+	app.fake->answer(app.conn.get(), list.get().get(), app.fake->children());
+	assert(probe.wait_for(1s) == std::future_status::ready);
+	std::this_thread::sleep_for(650ms);
+	assert(app.fake->rootRoles == 1);
+	app.fake->answer(app.conn.get(), probe.get().get(), nullptr);
+	auto result = render.get();
+	assert(result.status == 1 && result.info["walkTimeouts"] == 1 && app.fake->rootRoles == 2);
+	bre_vbuf_shutdown();
+}
+
 void testSubscriptionFailure(const string& address, Fake& registry) {
 	Application app(address);
 	registry.failRegistration = true;
@@ -476,6 +511,7 @@ int main() {
 	g_test_dbus_up(testBus);
 	string address = g_test_dbus_get_bus_address(testBus);
 	g_setenv("AT_SPI_BUS_ADDRESS", address.c_str(), TRUE);
+	g_setenv("LINDA_VBUF_WALK", "subtrees", TRUE);
 	Application registry(address);
 	auto daemon = Client::bus(registry.conn, "org.freedesktop.DBus");
 	auto reply = daemon.call("/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
@@ -489,6 +525,7 @@ int main() {
 	testPeer(address, true);
 	testPeer(address, false);
 	testTimeoutsAndProgress(address);
+	testRetryOrder(address);
 	testFifo(address);
 	testSubscriptionFailure(address, *registry.fake);
 	testUpdateCancellationAndShutdown(address);
