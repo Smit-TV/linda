@@ -95,6 +95,8 @@ LINDA_RIG_WM=marco meson test -C build --suite engine --print-errorlogs
 nix build .#checks.x86_64-linux.vm .#checks.x86_64-linux.vm-wayland --no-link
 ```
 
+To check the [Plasma Login Manager integration](installation.md#speak-the-plasma-login-manager-screen), run `nix build .#checks.x86_64-linux.vm-plasmaLogin --no-link`. This VM starts the real greeter with stand-ins for the readers so it can simulate a silent reader and a failed launch. The [staged installation tests](../tests/linux/test_mesonInstall.py) check the installed reader against a virtual audio sink.
+
 See [tests by component](../AGENTS.md#common-targeted-suites) for browser, terminal and keyboard tests.
 
 ### Measure browse mode in Firefox

@@ -380,6 +380,16 @@ mathcat.SetRulesDir(sys.argv[3])
     gdm_dir = '/usr/lib/linda-gdm'
     gdm_helper = gdm_dir / 'linda-set-gdm-autostart'
     user_units = '/usr/lib/systemd/user'
+    install_data(
+      'linux/plasmalogin/linda-plasma.service',
+      'linux/plasmalogin/linda-plasma-orca.service',
+      install_dir: user_units,
+      install_tag: 'runtime',
+    )
+    install_data('linux/plasmalogin/50-linda.conf',
+      install_dir: user_units / 'plasma-login-wayland.target.d',
+      install_tag: 'runtime',
+    )
     install_data('linux/gdm/linda-gdm.service', install_dir: user_units, install_tag: 'runtime')
     install_data('linux/gdm/linda-gdm.desktop',
       install_dir: '/usr/share/gdm/greeter/autostart', install_tag: 'runtime',

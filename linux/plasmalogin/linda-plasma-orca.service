@@ -1,0 +1,19 @@
+[Unit]
+Description=Fallback screen reader for Plasma Login Manager
+ConditionUser=plasmalogin
+ConditionEnvironment=XDG_SESSION_CLASS=greeter
+ConditionEnvironment=XDG_SESSION_TYPE=wayland
+ConditionPathExists=/etc/linda-plasma-enabled
+ConditionFileIsExecutable=/usr/bin/orca
+PartOf=plasma-login-wayland.target
+Requisite=plasma-login-kwin_wayland.service plasma-login.service
+After=plasma-login-kwin_wayland.service plasma-login.service
+# An administrator can switch readers even when Linda is alive but silent.
+Conflicts=linda-plasma.service
+After=linda-plasma.service
+
+[Service]
+Type=exec
+Slice=session.slice
+TimeoutStopSec=3s
+ExecStart=/usr/bin/orca

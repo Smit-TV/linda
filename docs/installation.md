@@ -139,6 +139,30 @@ Once the installed `linda` command works, open Linda+N, Preferences, Settings, G
 
 If you manage desktop entries yourself, use `~/.config/autostart/linda.desktop`. Set `Exec` to the full path printed by `command -v linda`. Avoid a versioned `/nix/store` path that may disappear after an update.
 
+## Speak the Plasma Login Manager screen
+
+Plasma Login Manager can start Linda on its Wayland sign-in screen **before** anyone signs in. This is a separate, system-wide choice. It applies to distribution installations under `/usr` with the Plasma Login Manager integration. SDDM, the Plasma lock screen and personal Nix profiles use different startup paths.
+
+Linda runs as the `plasmalogin` account with eSpeak NG and a fresh, private configuration. It reads focus changes through AT-SPI. The greeter keeps the keyboard. Linda does not load personal settings or add-ons. Install Orca and make sure you can reach an administrator console before enabling this option. Test on a spare login session or in a VM first.
+
+Check the installation and enable speech for the next sign-in screen.
+
+```sh
+test -x /usr/bin/orca && /usr/bin/python3 -ISB /usr/lib/linda-gdm/launch.py --verify && sudo touch /etc/linda-plasma-enabled
+```
+
+Save your work and sign out. Avoid restarting the display manager from your desktop, which can close the session without saving.
+
+If Linda fails to start, systemd tries Orca. A running reader can also fall silent. From a separate administrator console or SSH session, check that Orca is installed and switch the **current** sign-in screen to it.
+
+```sh
+test -x /usr/bin/orca && sudo systemctl --user --machine=plasmalogin@.host start linda-plasma-orca.service
+```
+
+This stops Linda before starting Orca in the greeter session. Plasma Login Manager 6.8.3 has no built-in shortcut for this switch. Returning to the next sign-in screen starts Linda again.
+
+To disable speech through Linda or before removing the package, run `sudo rm -f /etc/linda-plasma-enabled`. This leaves the current sign-in screen alone. The next one uses its previous setup. No display manager configuration or keyboard helper changes are needed.
+
 ## Braille
 
 Start BRLTTY and check that it drives your display. Linda's **Automatic** braille display setting can then find it through BrlAPI. If your distribution grants access through the `brlapi` group, add your account and sign out and back in.

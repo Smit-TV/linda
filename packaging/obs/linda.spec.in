@@ -167,6 +167,12 @@ test -s %{buildroot}%{_datadir}/doc/linda/en/userGuide.html
 %{_datadir}/gdm/greeter/autostart/linda-gdm.desktop
 %{_datadir}/polkit-1/actions/io.github.mudb0y.linda.gdm.policy
 
+# Plasma Login Manager shares the isolated reader launcher with GDM.
+%{_userunitdir}/linda-plasma.service
+%{_userunitdir}/linda-plasma-orca.service
+%dir %{_userunitdir}/plasma-login-wayland.target.d
+%{_userunitdir}/plasma-login-wayland.target.d/50-linda.conf
+
 %files keyd
 %license copying.txt
 %{_libexecdir}/linda
