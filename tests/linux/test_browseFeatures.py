@@ -495,5 +495,5 @@ class TestSemantics:
 		step(semantics, "alt+y", "Filter by: edit Alt plus Y blank")
 		desktop.typeText("two")
 		time.sleep(SETTLE)
-		stepSaying(semantics, "Shift+Tab", "Page two 1 of 1 level 1")
-		stepSaying(semantics, "Return", "Page two link")
+		stepSaying(semantics, "Shift+Tab", "Page two; same page 1 of 1 level 1")
+		stepSaying(semantics, "Return", "Page two same page link")
