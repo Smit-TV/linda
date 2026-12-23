@@ -552,6 +552,55 @@ def test_aRefusedMoveCancelsItsClickAndNeedsANewPosition(tmp_path: Path):
 
 
 @pytest.mark.rigSession("x11")
+@pytest.mark.parametrize("reason", ["refused", "session", "timeout"])
+def test_everyCancelledClickReceivesOneResult(tmp_path: Path, reason: str):
+	value = run(
+		tmp_path,
+		f"""
+		source, mine, peer = connected()
+		replies = []
+		source.pointerMove(30, 40)
+		for button in (keydClient.POINTER_LEFT, keydClient.POINTER_RIGHT):
+			source.pointerButton(button, True, click=True, done=lambda ok, b=button: replies.append([b, ok]))
+		source._sendPointQueue()
+		assert len(pointerMessages(peer)) == 1
+		if {reason!r} == "refused":
+			source._onMessage(keydClient.Pointed(1, keydClient.POINTED_REFUSED_FULL), time.monotonic())
+		elif {reason!r} == "session":
+			source._onReleased(keydClient.RELEASED_BACKGROUND)
+		else:
+			source._pointerDue(source._pointerDue(time.monotonic()))
+		source._sendPointQueue()
+		source._forgetPointer()
+		result = [pointerMessages(peer), replies]
+		""",
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value == [[], [[1, False], [2, False]]]
+
+
+@pytest.mark.rigSession("x11")
+def test_aBrokenPointerCallbackDoesNotStopKeyboardProcessing(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		source, mine, peer = connected()
+		errors, replies = [], []
+		kernel._logEnvironmentError = errors.append
+		def broken(ok):
+			raise RuntimeError("notification failed")
+		source.pointerButton(keydClient.POINTER_LEFT, True, done=broken)
+		source.pointerButton(keydClient.POINTER_RIGHT, True, done=replies.append)
+		source._sendPointQueue()
+		source._onMessage(keydClient.Pointed(1, keydClient.POINTED_REFUSED_STATE), time.monotonic())
+		result = [source.canPoint, source._lost, len(errors), replies]
+		""",
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value == [True, False, 1, [False]]
+
+
+@pytest.mark.rigSession("x11")
 def test_aMissingOrLateReplyNeverReplaysTheQueuedClick(tmp_path: Path):
 	value = run(
 		tmp_path,

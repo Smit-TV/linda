@@ -991,7 +991,7 @@ class KernelKeySource:
 		if wake:
 			self._wake()
 		if done is not None:
-			done(False)
+			self._tell(done, False)
 
 	def isPointerButtonDown(self, button: int) -> bool:
 		"""Include pending requests so a second toggle can immediately unlock."""
@@ -1048,16 +1048,13 @@ class KernelKeySource:
 					self._pointHeld.add(request.button)
 				else:
 					self._pointHeld.discard(request.button)
-			done = request.done
+			callbacks = [request.done] if request.done is not None else []
 			mayBeHeld = False
 			if not success:
 				# Drop all dependent input. A refused move also bars a press arriving just
 				# after this reply until a fresh position has been requested.
 				self._pointFailed = not request.button or any(not r.button for r in self._pointQueue)
 				self._pointPosition = None
-				# A cancelled click's callback belongs to its final release.
-				if done is None:
-					done = next((r.done for r in self._pointQueue if r.done is not None), None)
 				if message.outcome == keydClient.POINTED_LOST:
 					# The helper destroyed the pointer, but it can still serve the keyboard.
 					self._pointLost = True
@@ -1067,23 +1064,30 @@ class KernelKeySource:
 						r.button in self._pointHeld and not r.down for r in self._pointQueue
 					)
 				self._pointerDown = frozenset(self._pointHeld)
-				self._pointQueue.clear()
+				callbacks.extend(self._cancelPointQueue())
 		if mayBeHeld:
 			# A release was refused or discarded. Disconnect so the helper lets go.
 			self._loseHelper("it could not complete a pointer release")
-		if done is not None:
-			done(success)
+		for callback in callbacks:
+			self._tell(callback, success)
+
+	def _cancelPointQueue(self) -> list[Callable[[bool], None]]:
+		"""Collect each command's result callback under _pointLock. Notify only after unlocking."""
+		# A click has one callback, on its release. A move has none.
+		callbacks = [r.done for r in self._pointQueue if r.done is not None]
+		self._pointQueue.clear()
+		return callbacks
 
 	def _forgetPointer(self) -> None:
 		with self._pointLock:
-			done = next((r.done for r in self._pointQueue if r.done is not None), None)
-			self._pointQueue.clear()
+			callbacks = self._cancelPointQueue()
 			self._pointSent = self._pointOverflow = self._pointFailed = False
 			self._pointerDown = frozenset()
 			self._pointHeld.clear()
 			self._pointPosition = None
-		if done is not None and not self._stopping:
-			self._tell(done, False)
+		if not self._stopping:
+			for callback in callbacks:
+				self._tell(callback, False)
 
 	def _currentLockKeys(self) -> dict[int, int]:
 		if self._environment is not None:
