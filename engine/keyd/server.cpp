@@ -262,6 +262,12 @@ void Server::accept(Time now) {
 			}
 			return;
 		}
+		// The host's default can be many megabytes, which would hide a client that never reads:
+		// OUTBOX_LIMIT only counts what the socket does not take.
+		int sendBuffer = 65536;
+		if (setsockopt(fd.get(), SOL_SOCKET, SO_SNDBUF, &sendBuffer, sizeof(sendBuffer))) {
+			continue;
+		}
 		ucred cred{};
 		socklen_t len = sizeof(cred);
 		if (getsockopt(fd.get(), SOL_SOCKET, SO_PEERCRED, &cred, &len) || len != sizeof(cred) ||
