@@ -5,6 +5,7 @@ root. The analysis goes to the log.
 """
 
 import re
+import struct
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -76,7 +77,9 @@ def run(ground: "Ground") -> None:
 		socket = ground.shell("stat -c '%A %U' /run/linda-keyd/socket /run/linda-keyd").splitlines()
 		ground.machine.log(f"the socket and its directory: {socket}")
 		assert socket == ["srw-rw-rw- linda-keyd", "drwxr-xr-x linda-keyd"], socket
-		assert ground.shell(f"pkaction --action-id {ACTION} --verbose | grep implicit").split() == [
+		policy = ground.shell(f"pkaction --action-id {ACTION} --verbose")
+		assert "keyboard and pointer input" in policy, policy
+		assert " ".join(line for line in policy.splitlines() if "implicit" in line).split() == [
 			"implicit",
 			"any:",
 			"no",
@@ -101,3 +104,63 @@ def run(ground: "Ground") -> None:
 		ground.machine.log(f"{program} as root: status {status}, {output.strip()!r}")
 		assert status == 1 and "never as root" in output, output
 		assert pid == ground.helperPid()
+
+	with ground.subtest("keyboard-only capture creates neither a mouse nor a joystick"):
+		ground.shell("modprobe joydev")
+		keyboard = "Ground pointer test keyboard"
+		ground.uhidKeyboard(keyboard)
+		client = ground.keydClient("keyboard-only")
+		client.capture(keyboard)
+		ground.shell("udevadm settle")
+		assert lindaDevices(ground) == ["Linda virtual keyboard"]
+		client.call("close")
+		ground.waitForHelperLog("has gone")
+
+	with ground.subtest("a separate absolute pointer releases a held button on disconnect"):
+		client = ground.keydClient("pointer")
+		assert client.connect(features=32)["welcome"]["features"] == 32
+		client.capture(keyboard)
+		ground.shell("udevadm settle")
+		assert lindaDevices(ground) == ["Linda virtual keyboard", "Linda virtual pointer"]
+		# The keyboard is already settled, the pointer has just been created.
+		ground.settle(1.2)
+		client.call("send", hex=struct.pack("<BIHH", 9, 1, 16384, 49152).hex())
+		assert client.waitFor("POINTED")["outcome"] == 1
+
+		def positioned() -> bool:
+			position = client.call("pointer")
+			return abs(position["x"] - 0.25) < 0.02 and abs(position["y"] - 0.75) < 0.02
+
+		ground.waitFor(positioned, "the mouse to move on the guest display")
+		client.call("send", hex=struct.pack("<BIBB", 10, 2, 1, 1).hex())
+		assert client.waitFor("POINTED", where=lambda r: r["tag"] == 2)["outcome"] == 1
+		ground.waitFor(lambda: client.call("pointer")["down"], "the button to go down")
+		client.call("close")
+		ground.waitFor(lambda: not client.call("pointer")["down"], "the button to come back up")
+		ground.waitFor(lambda: lindaDevices(ground) == ["Linda virtual keyboard"], "pointer removal")
+		assert pid == ground.helperPid()
+
+	with ground.subtest("an older unit still supplies the keyboard without granting pointer support"):
+		# Simulate a service manager without OpenFile= using a guest-only, volatile drop-in.
+		ground.shell(
+			f"mkdir -p /run/systemd/system/{UNIT}.d && "
+			f"printf '[Service]\\nOpenFile=\\n' > /run/systemd/system/{UNIT}.d/without-pointer.conf && "
+			f"systemctl daemon-reload && systemctl restart {UNIT}"
+		)
+		ground.waitForHelper()
+		client = ground.keydClient("older-unit")
+		assert client.connect(features=1 | 32)["welcome"]["features"] == 1
+		client.capture(keyboard)
+		assert lindaDevices(ground) == ["Linda virtual keyboard"]
+		client.call("close")
+
+
+def lindaDevices(ground: "Ground") -> list[str]:
+	"""Check actual joydev attachments, not only the classifications from udev."""
+	names = ground.shell(
+		"for d in /sys/devices/virtual/input/input*; do "
+		'case "$(cat "$d/name")" in "Linda virtual "*) '
+		'for child in "$d"/js*; do [ ! -e "$child" ] || exit 1; done; '
+		'cat "$d/name";; esac; done'
+	)
+	return sorted(names.splitlines())
