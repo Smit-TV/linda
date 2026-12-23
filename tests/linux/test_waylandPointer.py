@@ -1,4 +1,7 @@
-"""The kernel source's Wayland pointer queue and replies from a socket-pair stand-in.
+"""The pointer in a Wayland session, moved and clicked through linda-keyd's FEATURE_POINTER: the kernel
+source's messages to the helper and what it makes of the answers, the pointer module's mouse_event,
+SetCursorPos and button state on the source, the mapping of the screen's pixels onto the helper's axes,
+and the click and button lock commands, which ask as they run whether the helper moves the pointer.
 
 The C++ tests in engine/keyd cover the helper's separate virtual pointer. Run under the rig:
 
@@ -11,6 +14,19 @@ from pathlib import Path
 import harness
 import pytest
 
+#: Variables a child gets so that only those a case names decide its session.
+UNSET = dict.fromkeys(
+	[
+		"LINDA_SESSION_TYPE",
+		"XDG_SESSION_TYPE",
+		"XDG_CURRENT_DESKTOP",
+		"WAYLAND_DISPLAY",
+		"GAMESCOPE_WAYLAND_DISPLAY",
+	]
+)
+WAYLAND = {**UNSET, "LINDA_SESSION_TYPE": "wayland"}
+UNAVAILABLE = "Not available in this Wayland session."
+
 
 def run(
 	tmpPath: Path,
@@ -22,6 +38,41 @@ def run(
 	done = harness.runChild(tmpPath, prelude + textwrap.dedent(code), env=env)
 	done.assertClean(ignoring=ignoring)
 	return done.value
+
+
+#: A fake key source with the pointer, in the child, recording what it is asked.
+FAKE_SOURCE = """
+from linuxPlatform import inputHook
+from linuxPlatform.keys import keydClient
+
+
+class FakeSource:
+	canPoint = True
+
+	def __init__(self):
+		self.sent = []
+		self.down = set()
+
+	def pointerMove(self, x, y):
+		self.last = (x, y)
+		self.sent.append(["move", x, y])
+
+	def pointerPosition(self):
+		return getattr(self, "last", None)
+
+	def pointerButton(self, button, down, *, click=False, done=None):
+		for state in ((True, False) if click else (down,)):
+			self.sent.append(["button", button, state])
+			(self.down.add if state else self.down.discard)(button)
+		if done is not None:
+			done(True)
+
+	def isPointerButtonDown(self, button):
+		return button in self.down
+
+
+fake = FakeSource()
+"""
 
 
 @pytest.mark.rigSession("x11")
@@ -284,6 +335,156 @@ def test_aReleaseThatNeverGoesGivesTheHelperUpSoThatItReleasesTheButton(tmp_path
 
 
 @pytest.mark.rigSession("x11")
+def test_everyPixelOfTheDesktopMapsOntoTheHelpersAxesAndBack(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		from linuxPlatform import pointer
+
+		wrong = []
+		for bounds in [(0, 0, 1920, 1080), (0, 0, 4480, 1440), (-1366, 0, 3286, 1080), (0, 0, 3, 2)]:
+			left, top, width, height = bounds
+			for x in range(left, left + width, max(1, width // 997)):
+				hx, _ = pointer.toHelperRange(x, top, bounds)
+				if not 0 <= hx <= 0xFFFF or pointer.fromHelperRange(hx, 0, bounds)[0] != x:
+					wrong.append([bounds, x, hx])
+			for y in [top, top + height - 1]:
+				_, hy = pointer.toHelperRange(left, y, bounds)
+				if pointer.fromHelperRange(0, hy, bounds)[1] != y:
+					wrong.append([bounds, y, hy])
+		result = {
+			"wrong": wrong[:10],
+			"offTheDesktop": [
+				pointer.toHelperRange(-50, 99999, (0, 0, 1920, 1080)),
+				pointer.toHelperRange(1920, 1080, (0, 0, 1920, 1080)),
+			],
+		}
+		""",
+	)
+	assert value["wrong"] == []
+	# Beyond the desktop is the middle of its edge pixel.
+	assert value["offTheDesktop"] == [[17, 65505], [65518, 65505]]
+
+
+@pytest.mark.rigSession("x11")
+def test_aWaylandSessionMovesAndClicksThroughTheHelper(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import winUser
+		from linuxPlatform import NoLinuxImplementation, pointer
+
+		result = {"canSendWithout": pointer.canSend()}
+		try:
+			winUser.setCursorPos(10, 10)
+			result["withoutHelper"] = "sent"
+		except NoLinuxImplementation as e:
+			result["withoutHelper"] = str(e)
+		inputHook.pointerSource = lambda: fake
+		pointer.desktopBounds = lambda: (0, 0, 1920, 1080)
+		result["canSend"] = pointer.canSend()
+		winUser.setCursorPos(960, 540)
+		result["position"] = winUser.getCursorPos()
+		winUser.mouse_event(winUser.MOUSEEVENTF_MOVE, 5, -3, 0, 0)
+		result["moved"] = winUser.getCursorPos()
+		winUser.mouse_event(winUser.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+		result["leftLocked"] = bool(winUser.getKeyState(winUser.VK_LBUTTON) & 1 << 15)
+		winUser.mouse_event(winUser.MOUSEEVENTF_LEFTUP | winUser.MOUSEEVENTF_RIGHTDOWN | winUser.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+		result["leftAfter"] = bool(winUser.getKeyState(winUser.VK_LBUTTON) & 1 << 15)
+		winUser.mouse_event(winUser.MOUSEEVENTF_MOVE | winUser.MOUSEEVENTF_ABSOLUTE, 32768, 0, 0, 0)
+		result["absolute"] = winUser.getCursorPos()
+		try:
+			winUser.mouse_event(winUser.MOUSEEVENTF_MIDDLEDOWN | winUser.MOUSEEVENTF_WHEEL, 0, 0, 120, 0)
+		except NoLinuxImplementation:
+			result["wheel"] = "refused"
+		result["sent"] = fake.sent
+		result["swapped"] = pointer.buttonsSwapped()
+		""",
+		env=WAYLAND,
+		prelude=FAKE_SOURCE,
+		# Without the helper, and for the wheel, which it does not send.
+		ignoring=("noLinuxImplementation",),
+	)
+	assert value["canSendWithout"] is False
+	assert "linda-keyd does not move the pointer" in value["withoutHelper"]
+	assert value["canSend"] is True
+	assert value["position"] == [960, 540]
+	assert value["moved"] == [965, 537]
+	assert (value["leftLocked"], value["leftAfter"]) == (True, False)
+	assert value["absolute"] == [960, 0]
+	# Refuse unsupported combinations as a whole, leaving no button pressed.
+	assert value["wheel"] == "refused"
+	assert value["sent"] == [
+		["move", 32785, 32798],
+		["move", 32955, 32616],
+		["button", 1, True],
+		["button", 1, False],
+		["button", 2, True],
+		["button", 2, False],
+		["move", 32768, 0],
+	]
+	# Asked of no X server, which on GNOME a first connection would start.
+	assert value["swapped"] is False
+
+
+@pytest.mark.rigSession("x11")
+def test_theClickCommandsAskAsTheyRunWhetherTheHelperMovesThePointer(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import languageHandler
+
+		languageHandler.setLanguage("en")
+		import NVDAHelper  # noqa: F401
+		import globalCommands
+		import queueHandler
+		import ui
+
+		queueHandler.queueFunction = lambda queue, callback, *args: callback(*args)
+		spoken = []
+		ui.message = spoken.append
+		commands = globalCommands.commands
+		cls = globalCommands.GlobalCommands
+		names = ["leftMouseClick", "rightMouseClick", "toggleLeftMouseButton", "toggleRightMouseButton"]
+		result = {
+			"described": [bool(getattr(cls, f"script_{n}").__doc__) for n in names],
+			"bound": sorted(
+				g for g, s in commands._gestureMap.items() if s.__name__[len("script_") :] in names
+			),
+		}
+		commands.script_leftMouseClick(None)
+		result["without"] = list(spoken)
+		spoken.clear()
+		inputHook.pointerSource = lambda: fake
+		commands.script_leftMouseClick(None)
+		commands.script_toggleRightMouseButton(None)
+		commands.script_toggleRightMouseButton(None)
+		result["with"] = list(spoken)
+		result["sent"] = fake.sent
+		# The scroll commands and the move to the navigator object stay unavailable: no wheel, and no
+		# object has a place on the screen in a Wayland session.
+		spoken.clear()
+		commands.script_mouseScrollUp(None)
+		commands.script_moveMouseToNavigatorObject(None)
+		result["others"] = list(spoken)
+		""",
+		env=WAYLAND,
+		prelude=FAKE_SOURCE,
+	)
+	assert value["described"] == [True] * 4
+	assert value["bound"], "the commands keep their keys"
+	assert value["without"] == [UNAVAILABLE]
+	assert value["with"] == ["Left click", "Right mouse button locked", "Right mouse button unlocked"]
+	assert value["sent"] == [
+		["button", 1, True],
+		["button", 1, False],
+		["button", 2, True],
+		["button", 2, False],
+	]
+	assert value["others"] == [UNAVAILABLE, UNAVAILABLE]
+
+
+@pytest.mark.rigSession("x11")
 def test_aClickWaitsForTheFirstMoveAcrossAFullSocket(tmp_path: Path):
 	value = run(
 		tmp_path,
@@ -457,3 +658,41 @@ def test_x11NegotiatesKeyboardFeaturesWithoutRequestingAPointer(tmp_path: Path):
 		""",
 	)
 	assert value == [False, True]
+
+
+@pytest.mark.rigSession("x11")
+def test_aClickIsAnnouncedOnlyAfterTheHelperConfirmsBothTransitions(tmp_path: Path):
+	value = run(
+		tmp_path,
+		"""
+		import languageHandler
+		languageHandler.setLanguage("en")
+		import NVDAHelper
+		import globalCommands
+		import queueHandler
+		import ui
+		from linuxPlatform import inputHook
+
+		source, mine, peer = connected()
+		inputHook.pointerSource = lambda: source
+		spoken = []
+		ui.message = spoken.append
+		queueHandler.queueFunction = lambda queue, callback, *args: callback(*args)
+		globalCommands.commands.script_leftMouseClick(None)
+		source._sendPointQueue()
+		result = {"before": list(spoken)}
+		source._onMessage(keydClient.Pointed(1, keydClient.POINTED_OUT), time.monotonic())
+		source._sendPointQueue()
+		result["pressed"] = list(spoken)
+		source._onMessage(keydClient.Pointed(2, keydClient.POINTED_OUT), time.monotonic())
+		result["confirmed"] = list(spoken)
+		spoken.clear()
+		globalCommands.commands.script_rightMouseClick(None)
+		source._sendPointQueue()
+		source._onMessage(keydClient.Pointed(3, keydClient.POINTED_REFUSED_STATE), time.monotonic())
+		result["refused"] = list(spoken)
+		""",
+		env=WAYLAND,
+		prelude=BLOCKED_SOURCE,
+	)
+	assert value == {"before": [], "pressed": [], "confirmed": ["Left click"], "refused": [UNAVAILABLE]}
