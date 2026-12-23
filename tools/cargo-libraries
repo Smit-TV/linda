@@ -2,7 +2,7 @@
 """Builds the engine's libraries and the key capture helper for the Meson build and copies them where
 Meson expects them. With --test runs the tests of the crates that need no D-Bus and no PipeWire.
 
-cargo-libraries [--test | --pwmon] [--vendor-dir DIR] CARGO TARGET_DIR [OUT_DIR]
+cargo-libraries [--test] [--vendor-dir DIR] CARGO TARGET_DIR [OUT_DIR]
 
 Cargo builds from an existing cache or from --vendor-dir, as cargo vendor writes it. Run from the
 build directory, so that engine/.cargo, whose runner puts the engine's tests in the test rig, is not
@@ -20,14 +20,11 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parent.parent / "engine"
 #: Each package built, with the file it makes.
 BUILT = {
-	"linda-pwsink": "libpwsink.so",
 	"linda-vbufengine": "libbre_vbuf.so",
 	"linda-keyd": "linda-keyd",
 }
-#: The ring, the position and the clock of the PipeWire sink, the key capture helper's logic, socket
-#: and watchdog against its mocked devices. The other crates' tests speak D-Bus or PipeWire
-#: and run only in the rig.
-TESTED = ("linda-pwsink-core", "linda-keyd")
+#: The helper tests use mock devices. The other crates need the rig's private D-Bus.
+TESTED = ("linda-keyd",)
 
 
 def vendorFlags(vendorDir: str | None) -> list[str]:
@@ -45,11 +42,7 @@ def vendorFlags(vendorDir: str | None) -> list[str]:
 
 def main() -> None:
 	parser = argparse.ArgumentParser()
-	mode = parser.add_mutually_exclusive_group()
-	mode.add_argument("--test", action="store_true")
-	mode.add_argument(
-		"--pwmon", action="store_true", help="build and copy only Linda's PipeWire test recorder"
-	)
+	parser.add_argument("--test", action="store_true")
 	parser.add_argument("--vendor-dir")
 	parser.add_argument("cargo")
 	parser.add_argument("targetDir")
@@ -64,13 +57,9 @@ def main() -> None:
 	command = [args.cargo, "test" if args.test else "build", "--release", *common]
 	command += ["--target-dir", args.targetDir]
 	artifacts = tuple(BUILT.values())
-	if args.pwmon:
-		command += ["--package", "linda-pwsink", "--bin", "pwmon"]
-		artifacts = ("pwmon",)
-	else:
-		packages = TESTED if args.test else BUILT
-		for package in packages:
-			command += ["--package", package]
+	packages = TESTED if args.test else BUILT
+	for package in packages:
+		command += ["--package", package]
 	result = subprocess.run(command, check=False, env=environment)
 	if result.returncode != 0:
 		sys.exit(f"cargo-libraries: error: cargo exited with status {result.returncode}")

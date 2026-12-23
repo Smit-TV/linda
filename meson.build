@@ -84,7 +84,7 @@ elif prebuilt != ''
   install_data(keyd_path, install_dir: pkglibexecdir, install_mode: 'rwxr-xr-x', install_tag: 'keyd')
 else
   add_languages('cpp', native: false, required: true)
-  dependency('libpipewire-0.3')
+  subdir('engine/pwsink')
   cargo = find_program('cargo')
   subdir('engine')
 
@@ -112,33 +112,22 @@ else
   vendor_args = vendor == '' ? [] : ['--vendor-dir', vendor]
   cargo_target = meson.current_build_dir() / 'cargo-target'
   engine = custom_target('engine',
-    output: ['libpwsink.so', 'libbre_vbuf.so', helper],
+    output: ['libbre_vbuf.so', helper],
     command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
     console: true,
     depend_files: cargo_sources,
     build_by_default: true,
     install: true,
-    install_dir: [pkglibdir, pkglibdir, pkglibexecdir],
-    install_tag: ['runtime', 'runtime', 'keyd'],
+    install_dir: [pkglibdir, pkglibexecdir],
+    install_tag: ['runtime', 'keyd'],
     install_mode: 'rwxr-xr-x',
   )
-  native_targets = [vbuf, engine]
-  keyd_path = engine[2].full_path()
+  native_targets = [vbuf, pwsink, engine]
+  keyd_path = engine[1].full_path()
   test('engine core', python,
     args: [src / 'tools' / 'cargo-libraries', '--test', vendor_args, cargo.full_path(), cargo_target],
     suite: 'engine',
     timeout: 1800,
-  )
-  pwmon = custom_target('pwmon',
-    output: 'pwmon',
-    command: [
-      python, src / 'tools' / 'cargo-libraries',
-      '--pwmon', vendor_args, cargo, cargo_target, '@OUTDIR@',
-    ],
-    console: true,
-    depend_files: cargo_sources,
-    depends: engine,
-    build_by_default: get_option('program') and fs.is_file(src / 'tests/linux/rig'),
   )
 endif
 
@@ -574,7 +563,7 @@ mathcat.SetRulesDir(sys.argv[3])
   lib_dir = prebuilt == '' ? meson.current_build_dir() : prebuilt
   build_env.set('LINDA_VBUF_LIB', lib_dir / 'libnvdaVbuf.so')
   build_env.set('LINDA_VBUF_ENGINE', lib_dir / 'libbre_vbuf.so')
-  build_env.set('LINDA_PWSINK_LIB', lib_dir / 'libpwsink.so')
+  build_env.set('LINDA_PWSINK_LIB', prebuilt == '' ? pwsink.full_path() : lib_dir / 'libpwsink.so')
   if private_modules != ''
     build_env.set('LINDA_PRIVATE_MODULES_DIR', private_modules)
   endif

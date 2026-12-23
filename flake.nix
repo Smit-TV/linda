@@ -323,8 +323,6 @@
               iproute2
               util-linux
               git
-              # libclang, for crates whose bindings bindgen generates.
-              rustPlatform.bindgenHook
               # Wine-side 32-bit and 64-bit PE cross-compilers and WoW64 Wine runtime.
               mingw64Cc
               mingw32Cc
@@ -332,13 +330,12 @@
               pkgs.wineWow64Packages.stable
             ];
 
-            # PipeWire's headers and pkg-config file, for crates that link
-            # libpipewire, and those of the libraries the Meson build looks for. Named here rather than listed as an input, because
+            # Header and pkg-config paths for Meson. Listed here because
             # stdenv puts every input's bin directory on PATH. Audio fixtures
             # get a separate search path so the program under test doesn't get
             # the daemon tools on its PATH.
             PKG_CONFIG_PATH = lib.makeSearchPath "lib/pkgconfig" (
-              map lib.getDev (with pkgs; [ pipewire icu liblouis at-spi2-core ])
+              map lib.getDev (with pkgs; [ pipewire glib icu liblouis at-spi2-core ])
             );
             LINDA_PULSE_LIB = "${pkgs.pulseaudio}/lib/libpulse.so.0";
             # The library the PipeWire sink loads, the same file the package's wrappers name, and the

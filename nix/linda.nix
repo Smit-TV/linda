@@ -12,7 +12,7 @@
   pkg-config,
   cargo,
   rustc,
-  rustPlatform,
+  glib,
   pipewire,
   gettext,
   makeWrapper,
@@ -111,6 +111,7 @@ let
     ../engine/Cargo.lock
     ../engine/crates
     ../engine/vbuf
+    ../engine/pwsink
     ../tools/cargo-libraries
   ];
   programSources = [
@@ -192,8 +193,6 @@ stdenv.mkDerivation {
     ++ lib.optionals buildsLibraries [
       cargo
       rustc
-      # libclang, for the bindings pipewire-sys and libspa-sys generate.
-      rustPlatform.bindgenHook
     ]
     ++ lib.optionals (!librariesOnly) [
       gettext
@@ -204,7 +203,7 @@ stdenv.mkDerivation {
   # As the dev shell has them: the typelibs gi loads, GTK's SVG loader and GTK's GSettings schemas,
   # which wrapGAppsHook3 gathers for the wrappers, and what Meson asks pkg-config for.
   buildInputs =
-    lib.optionals buildsLibraries [ pipewire ]
+    lib.optionals buildsLibraries [ pipewire glib ]
     ++ lib.optionals (!librariesOnly) [
       at-spi2-core
       gtk3
@@ -232,8 +231,12 @@ stdenv.mkDerivation {
     appstream
   ];
 
+  postBuild = lib.optionalString librariesOnly ''
+    ninja engine/pwsink/pwmon
+  '';
+
   postInstall = lib.optionalString librariesOnly ''
-    install -Dm755 cargo-target/release/pwmon "$pwmon/bin/pwmon"
+    install -Dm755 engine/pwsink/pwmon "$pwmon/bin/pwmon"
   '';
 
   # After wrapGAppsHook3 has gathered its arguments.
