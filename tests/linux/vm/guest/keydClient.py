@@ -1,5 +1,5 @@
 """A client of linda-keyd for the tests, written from the helper's protocol as
-engine/crates/keyd/src/protocol.rs gives it, which a test script drives one step at a time: it can
+engine/keyd/protocol.hpp gives it, which a test script drives one step at a time: it can
 pass or keep each key, type keys, or send rubbish.
 
 	keydClient.py serve NAME

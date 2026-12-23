@@ -1,5 +1,5 @@
 """The client's half of the protocol linda-keyd speaks, the helper that takes the keyboards in the
-kernel for Linda: engine/crates/keyd/src/protocol.rs is the whole of it, with each message's layout
+kernel for Linda: engine/keyd/protocol.hpp is the whole of it, with each message's layout
 as the struct format used here, and why every time bound is what it is.
 
 Nothing here imports NVDA, so the protocol can be tested on its own.

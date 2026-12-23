@@ -12,22 +12,22 @@ URL:            https://github.com/getlinda/linda
 Source0:        linda-%{upstream_version}.tar.gz
 Source1:        vendor.tar.zst
 BuildRequires:  cargo
-BuildRequires:  clang
 BuildRequires:  cldr-emoji-annotation
 BuildRequires:  fdupes
 BuildRequires:  gcc-c++
 BuildRequires:  gettext-tools
-BuildRequires:  libclang13
 BuildRequires:  liblouis-data
 BuildRequires:  linda-python >= 4.3.2
 BuildRequires:  mathcat-for-c = 0.7.2
 BuildRequires:  meson >= 1.4
 BuildRequires:  ninja
 BuildRequires:  pkgconfig(atspi-2)
+BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(espeak-ng)
+BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(icu-uc)
 BuildRequires:  pkgconfig(liblouis)
-BuildRequires:  pkgconfig(libpipewire-0.3)
+BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.50
 BuildRequires:  python3-louis
 BuildRequires:  python313
 BuildRequires:  python313-Markdown

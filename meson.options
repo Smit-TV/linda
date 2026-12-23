@@ -1,3 +1,4 @@
+option('keyd_only', type: 'boolean', value: false, description: 'Build only the standalone key capture helper')
 option('program', type: 'boolean', value: true,
   description: 'Install the program; false builds and installs only the three native libraries and the key capture helper')
 option('python', type: 'string', value: '',

@@ -335,7 +335,7 @@
             # get a separate search path so the program under test doesn't get
             # the daemon tools on its PATH.
             PKG_CONFIG_PATH = lib.makeSearchPath "lib/pkgconfig" (
-              map lib.getDev (with pkgs; [ pipewire glib icu liblouis at-spi2-core ])
+              map lib.getDev (with pkgs; [ pipewire glib dbus icu liblouis at-spi2-core ])
             );
             LINDA_PULSE_LIB = "${pkgs.pulseaudio}/lib/libpulse.so.0";
             # The library the PipeWire sink loads, the same file the package's wrappers name, and the

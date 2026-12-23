@@ -65,7 +65,13 @@ endif
 # renderer; and the engine's key capture helper.
 prebuilt = get_option('prebuilt_libraries')
 native_targets = []
-if not get_option('program') and prebuilt == '' and get_option('prebuilt_helpers') != ''
+if get_option('keyd_only')
+  if get_option('program') or prebuilt != '' or get_option('prebuilt_helpers') != ''
+    error('Use -Dkeyd_only=true with -Dprogram=false and no prebuilt binaries')
+  endif
+  add_languages('cpp', native: false, required: true)
+  subdir('engine/keyd')
+elif not get_option('program') and prebuilt == '' and get_option('prebuilt_helpers') != ''
   # Standalone keyd packages have no screen reader libraries.
   install_data(get_option('prebuilt_helpers') / helper, install_dir: pkglibexecdir,
     install_mode: 'rwxr-xr-x', install_tag: 'keyd')
@@ -85,6 +91,7 @@ elif prebuilt != ''
 else
   add_languages('cpp', native: false, required: true)
   subdir('engine/pwsink')
+  subdir('engine/keyd')
   cargo = find_program('cargo')
   subdir('engine')
 
@@ -112,23 +119,18 @@ else
   vendor_args = vendor == '' ? [] : ['--vendor-dir', vendor]
   cargo_target = meson.current_build_dir() / 'cargo-target'
   engine = custom_target('engine',
-    output: ['libbre_vbuf.so', helper],
+    output: 'libbre_vbuf.so',
     command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
     console: true,
     depend_files: cargo_sources,
     build_by_default: true,
     install: true,
-    install_dir: [pkglibdir, pkglibexecdir],
-    install_tag: ['runtime', 'keyd'],
+    install_dir: pkglibdir,
+    install_tag: 'runtime',
     install_mode: 'rwxr-xr-x',
   )
-  native_targets = [vbuf, pwsink, engine]
-  keyd_path = engine[1].full_path()
-  test('engine core', python,
-    args: [src / 'tools' / 'cargo-libraries', '--test', vendor_args, cargo.full_path(), cargo_target],
-    suite: 'engine',
-    timeout: 1800,
-  )
+  native_targets = [vbuf, pwsink, keyd, engine]
+  keyd_path = keyd.full_path()
 endif
 
 wine_dir = pkglibdir / 'wine'

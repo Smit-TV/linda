@@ -13,6 +13,7 @@
   cargo,
   rustc,
   glib,
+  dbus,
   pipewire,
   gettext,
   makeWrapper,
@@ -112,6 +113,7 @@ let
     ../engine/crates
     ../engine/vbuf
     ../engine/pwsink
+    ../engine/keyd
     ../tools/cargo-libraries
   ];
   programSources = [
@@ -203,7 +205,7 @@ stdenv.mkDerivation {
   # As the dev shell has them: the typelibs gi loads, GTK's SVG loader and GTK's GSettings schemas,
   # which wrapGAppsHook3 gathers for the wrappers, and what Meson asks pkg-config for.
   buildInputs =
-    lib.optionals buildsLibraries [ pipewire glib ]
+    lib.optionals buildsLibraries [ pipewire glib dbus ]
     ++ lib.optionals (!librariesOnly) [
       at-spi2-core
       gtk3
