@@ -16,4 +16,6 @@ After=linda-plasma.service
 Type=exec
 Slice=session.slice
 TimeoutStopSec=3s
-ExecStart=/usr/bin/orca
+# KWin may leave its default socket implicit. Without WAYLAND_DISPLAY, AT-SPI
+# can select the X11 backend even in a Wayland greeter with no X server.
+ExecStart=/bin/sh -c 'export WAYLAND_DISPLAY="$${WAYLAND_DISPLAY:-wayland-0}"; exec /usr/bin/orca'

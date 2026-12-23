@@ -248,7 +248,9 @@ def test_plasmaLoginReadersAreOptionalAndRestrictedToTheGreeter(installed: Insta
 	assert "OnFailure=linda-plasma-orca.service" in main
 	assert "Conflicts=linda-plasma.service" in fallback
 	assert "After=linda-plasma.service" in fallback
-	assert "ExecStart=/usr/bin/orca" in fallback
+	command = next(line for line in fallback if line.startswith("ExecStart="))
+	assert "$${WAYLAND_DISPLAY:-wayland-0}" in command
+	assert command.endswith("exec /usr/bin/orca'")
 
 
 def test_installsTheGeneratedDocumentation(installed: Installed):

@@ -24,6 +24,7 @@ let
     test -d "$XDG_RUNTIME_DIR" || exit 1
     test "$XDG_SESSION_CLASS" = greeter || exit 1
     test "$XDG_SESSION_TYPE" = wayland || exit 1
+    test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || exit 1
     pid=$(${pkgs.coreutils}/bin/cat "$XDG_RUNTIME_DIR/linda-ready") || exit 1
     test ! -d "/proc/$pid" || exit 1
     exec ${pkgs.coreutils}/bin/sleep infinity
