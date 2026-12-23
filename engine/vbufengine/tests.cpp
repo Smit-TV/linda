@@ -443,6 +443,16 @@ void testWalk() {
 	assert(!walk.objects.at("/a/4").text && !walk.objects.contains("/a/5"));
 }
 
+void testFirstPaint() {
+	FirstPaint paint;
+	assert(!paint.minimumNodes(999, 300, 0.29));
+	assert(!paint.minimumNodes(1000, 39, 0.1));
+	assert(paint.minimumNodes(1000, 40, 0.1) == 8);
+	assert(!paint.minimumNodes(1000, 79, 0.2));
+	assert(paint.minimumNodes(1000, 80, 0.2) == 8);
+	assert(paint.minimumNodes(1000, 81, 0.3) == 0);
+	assert(paint.minimumNodes(4000, FIRST_PART_OBJECTS, 0.1) == 0);
+}
 void testCoalescing() {
 	Doc d(Request(Operation::Render, ":1.31", "/doc"));
 	auto start = Clock::now();
@@ -452,13 +462,13 @@ void testCoalescing() {
 	d.changes = 1;
 	assert(d.due(start) == start + 100ms);
 	d.changes = 200;
-	assert(d.due(start) == start + 45ms);
+	assert(d.due(start) == start + 10ms);
 	d.lastChange = start + 30ms;
-	assert(d.due(start) == start + 75ms);
+	assert(d.due(start) == start + 40ms);
 	d.invalid.insert("/other");
 	assert(d.due(start) == start + 100ms);
 	d.invalid.erase("/other");
-	d.lastChange = start + 90ms;
+	d.lastChange = start + 95ms;
 	assert(d.due(start) == start + 100ms);
 	d.requestResync();
 	assert(d.due(start) == start);
@@ -542,6 +552,7 @@ int main() {
 	testUpdates();
 	testReconciliation();
 	testWalk();
+	testFirstPaint();
 	testCoalescing();
 	testQueues();
 	testAbi();

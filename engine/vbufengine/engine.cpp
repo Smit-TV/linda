@@ -66,7 +66,7 @@ optional<Instant> Doc::due(Instant now) const {
 	// Inserting a list can generate hundreds of events for the same parent.
 	// Start its more expensive update after a quiet interval, keeping the
 	// original deadline if the burst continues or spills into other targets.
-	if (changes >= 16 && invalid.size() == 1) return std::min(deadline, lastChange + 45ms);
+	if (changes >= 16 && invalid.size() == 1) return std::min(deadline, lastChange + 10ms);
 	return deadline;
 }
 void Doc::trigger() {

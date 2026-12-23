@@ -25,6 +25,22 @@ inline constexpr size_t FIRST_PART_OBJECTS = 2000;
 inline constexpr Milliseconds RECONCILE_DELAYS[] = {150ms, 450ms, 900ms, 2000ms};
 inline constexpr size_t STEADY = std::size(RECONCILE_DELAYS) - 1;
 
+// On a large page, try to expose the first lines before the normal 300 ms
+// slice expires. Completed objects can be out of order, so check the actual
+// rendered prefix too. If it is too short, wait for more work before retrying.
+class FirstPaint {
+	static constexpr size_t PROBE_EVERY = 40;
+	size_t nextProbe = PROBE_EVERY;
+
+  public:
+	optional<size_t> minimumNodes(size_t discovered, size_t complete, double seconds) {
+		if (complete >= FIRST_PART_OBJECTS || seconds >= 0.3) return 0;
+		if (discovered < 1000 || complete < nextProbe) return {};
+		nextProbe = complete + PROBE_EVERY;
+		return 8;
+	}
+};
+
 struct Batch {
 	optional<Words> stream;
 	string info;

@@ -144,12 +144,13 @@ Task<bool> Engine::renderDoc(Doc& d, const Request& request, Json& info, bool& s
 		walk.subtrees = bySubtrees();
 		walk.start(d.root);
 		if (progressive && !sent) {
-			walk.progress = [&] {
-				if (sent || (walk.complete < FIRST_PART_OBJECTS && walk.seconds() < 0.3) ||
-					!walk.objects.at(d.root).complete() || client->lost())
-					return;
+			walk.progress = [&, paint = FirstPaint{}]() mutable {
+				if (sent || !walk.objects.at(d.root).complete()) return;
+				auto minimum = paint.minimumNodes(walk.objects.size(), walk.complete, walk.seconds());
+				if (!minimum || client->lost()) return;
 				Renderer first(walk.objects, d.handle, d.root, true, NO_REUSE, d.id);
 				first.render(d.root);
+				if (first.nodes < *minimum) return;
 				auto part = info;
 				app->takeNote(part);
 				part["complete"] = false;
