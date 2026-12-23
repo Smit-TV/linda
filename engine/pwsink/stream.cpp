@@ -12,6 +12,20 @@ using std::memory_order_release;
 static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<double>::is_always_lock_free &&
 	std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
 
+namespace {
+// A reader can start a cycle between the producer loading readPos and
+// checking inCycle. After a reset and refill, that stale read position
+// can be more than one ring behind. Never subtract it from the capacity
+// until we know the difference fits. Retry on the next producer call.
+constexpr uint64_t writableFrames(uint64_t capacity, uint64_t written, uint64_t reclaimed) {
+	const auto used = written - reclaimed;
+	return used < capacity ? capacity - used : 0;
+}
+static_assert(writableFrames(8000, 16000, 0) == 0);
+static_assert(writableFrames(8000, 16000, 8000) == 0);
+static_assert(writableFrames(8000, 16000, 8001) == 1);
+} // namespace
+
 Stream::Stream(Format format, std::string target, uint64_t now, bool connected):
 	format(format), target(std::move(target)), connected(connected), openedNs(now),
 	ring(format.rate * format.stride) {
@@ -28,7 +42,7 @@ Stream::Write Stream::write(const uint8_t* data, size_t bytes, uint64_t now) {
 	const auto skip = skipTo.load();
 	const auto reclaim = skip > rp && !inCycle.load() ? skip : rp;
 	const auto frames = bytes / format.stride;
-	if (frames == 0 || frames > format.rate - (wp - reclaim)) return {};
+	if (frames == 0 || frames > writableFrames(format.rate, wp, reclaim)) return {};
 	bytes = frames * format.stride;
 	const auto start = wp % format.rate * format.stride;
 	const auto first = std::min(bytes, ring.size() - start);

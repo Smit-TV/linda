@@ -137,6 +137,22 @@ void ring() {
 	assert(s.buffered(1) == 8000);
 }
 
+void resetAndRefill() {
+	Fixture s;
+	s.start(1);
+	assert(s.feed(8000, 1, 1).frames == 8000);
+	s.stop();
+	s.reset(2);
+	assert(s.feed(8000, 2, 2).frames == 8000);
+	assert(!s.feed(1, 3).frames);
+	s.start(4);
+	const auto pos = s.beginCycle();
+	assert(!s.feed(1, 5).frames);
+	assert(!s.feed(16001, 5).frames);
+	s.endCycle(pos);
+	assert(s.cycle(8000, 6) == Bytes(16000, 2));
+}
+
 void concurrentReset() {
 	Fixture s;
 	s.feed(8000);
@@ -338,6 +354,7 @@ int main() {
 	floatGain<double>();
 	deviceList();
 	ring();
+	resetAndRefill();
 	concurrentReset();
 	concurrentRing();
 	stopAndAbort();
