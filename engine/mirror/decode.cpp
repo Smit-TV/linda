@@ -133,10 +133,11 @@ Value single(GVariant* body, const char* type) {
 	return child(body, 0);
 }
 
+// Read leaf values directly. Borrowed strings in a g_variant_get format
+// force GVariant to serialise the surrounding container first.
 ObjRef asRef(GVariant* value) {
-	const char *bus, *path;
-	g_variant_get(value, "(&s&o)", &bus, &path);
-	return {bus, path};
+	return {g_variant_get_string(child(value, 0).get(), nullptr),
+		g_variant_get_string(child(value, 1).get(), nullptr)};
 }
 States asStates(GVariant* value) {
 	gsize n;
@@ -145,11 +146,9 @@ States asStates(GVariant* value) {
 }
 uint32_t asInterfaces(GVariant* value) {
 	uint32_t bits = 0;
-	GVariantIter iter;
-	g_variant_iter_init(&iter, value);
-	const char* name;
-	while (g_variant_iter_next(&iter, "&s", &name))
-		bits |= bitForInterface(name);
+	auto count = g_variant_n_children(value);
+	for (size_t i = 0; i < count; ++i)
+		bits |= bitForInterface(g_variant_get_string(child(value, i).get(), nullptr));
 	return bits;
 }
 std::optional<int64_t> asInt(GVariant* value) {
@@ -254,12 +253,13 @@ uint32_t interfaces(GVariant* body) {
 }
 Attributes attributes(GVariant* body) {
 	auto dict = single(body, "(a{ss})");
-	GVariantIter iter;
-	g_variant_iter_init(&iter, dict.get());
-	const char *key, *value;
 	std::map<std::string, std::string> sorted;
-	while (g_variant_iter_next(&iter, "{&s&s}", &key, &value))
-		sorted[key] = value;
+	auto count = g_variant_n_children(dict.get());
+	for (size_t i = 0; i < count; ++i) {
+		auto pair = child(dict.get(), i);
+		sorted[g_variant_get_string(child(pair.get(), 0).get(), nullptr)] =
+			g_variant_get_string(child(pair.get(), 1).get(), nullptr);
+	}
 	return {sorted.begin(), sorted.end()};
 }
 std::string string(GVariant* body) {
