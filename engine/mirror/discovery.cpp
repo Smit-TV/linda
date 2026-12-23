@@ -232,3 +232,59 @@ BusAddress findBusAddress(Timeouts timeouts, GCancellable* cancel) {
 	return {address, Source::SessionBus, std::move(refused)};
 }
 } // namespace mirror::discovery
+
+namespace mirror::detail {
+Object<GSocketConnection> engineStream(
+	const std::string& address, discovery::Peer peer, Milliseconds limit, GCancellable* cancel) {
+	auto parsed = unixAddress(address);
+	Attempt attempt(limit, cancel, "connecting private accessibility stream");
+	auto stream = attempt.connect(parsed);
+	discovery::checkPeer(stream.get(), peer);
+	auto* socket = g_socket_connection_get_socket(stream.get());
+	g_socket_set_blocking(socket, FALSE);
+	auto transfer = [&](char* bytes, size_t count, bool write) {
+		while (count) {
+			attempt.remaining();
+			GError* error = nullptr;
+			auto n = write ? g_socket_send(socket, bytes, count, attempt.token(), &error)
+						   : g_socket_receive(socket, bytes, count, attempt.token(), &error);
+			if (n <= 0) {
+				if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK)) attempt.fail(error);
+				g_clear_error(&error);
+				if (!g_socket_condition_timed_wait(
+						socket, write ? G_IO_OUT : G_IO_IN, attempt.remaining(), attempt.token(), &error))
+					attempt.fail(error);
+				continue;
+			}
+			bytes += n;
+			count -= n;
+		}
+	};
+	// Linux D-Bus EXTERNAL. The kernel passes the real process credentials.
+	// Use a single mechanism, no anonymous fallback, forwarding or UNIX FDs.
+	std::string request(1, '\0');
+	request += "AUTH EXTERNAL ";
+	// D-Bus hex-encodes each ASCII digit of the decimal effective UID
+	// (0x30 through 0x39). Linux passes peer credentials via SO_PEERCRED.
+	for (char ch : std::to_string(geteuid())) {
+		request += '3';
+		request += ch;
+	}
+	request += "\r\n";
+	transfer(request.data(), request.size(), true);
+	std::string line;
+	do {
+		if (line.size() == 512) throw Error("invalid EXTERNAL response", FailureKind::Refused);
+		char ch;
+		transfer(&ch, 1, false);
+		line += ch;
+	} while (!line.ends_with("\r\n"));
+	line.resize(line.size() - 2);
+	if (!line.starts_with("OK ") || line.size() != 35 || !g_dbus_is_guid(line.c_str() + 3))
+		throw Error("peer did not accept EXTERNAL authentication", FailureKind::Refused);
+	char begin[] = "BEGIN\r\n";
+	transfer(begin, sizeof(begin) - 1, true);
+	attempt.remaining();
+	return stream;
+}
+} // namespace mirror::detail

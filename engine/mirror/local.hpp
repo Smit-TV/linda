@@ -32,6 +32,8 @@ public:
 	Object<GSocketConnection> connect(const UnixAddress& address);
 };
 
+Object<GSocketConnection> engineStream(
+	const std::string& address, discovery::Peer peer, Milliseconds limit, GCancellable* cancel);
 namespace x11 {
 struct Display {
 	uint32_t number = 0;

@@ -229,7 +229,7 @@ Task<Ptr<App>> Engine::connect(const Doc& d, Json& info) {
 			app->client = onBus;
 			why = "it offers no peer-to-peer server";
 		} else {
-			Connection peer;
+			Ptr<Client> peer;
 			string failure;
 			co_await Background([&] {
 				try {
@@ -241,14 +241,15 @@ Task<Ptr<App>> Engine::connect(const Doc& d, Json& info) {
 						}
 						g_variant_get(data[i].body.get(), "(u)", i == 3 ? &owner.pid : &owner.uid);
 					}
-					peer = discovery::connectP2p(addr, owner, PEER_TIMEOUTS, cancel);
+					peer = std::make_shared<Client>(
+						Client::enginePeer(d.bus, addr, owner, PEER_TIMEOUTS, cancel));
 				} catch (const mirror::Error& e) {
 					failure = e.what();
 				}
 			});
 			check(cancel);
 			if (peer) {
-				app->client = std::make_shared<Client>(peer, d.bus, Transport::PeerToPeer);
+				app->client = std::move(peer);
 				why = "its own server at " + addr + " answered";
 			} else {
 				app->client = co_await busClient(d);

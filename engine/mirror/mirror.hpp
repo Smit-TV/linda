@@ -102,6 +102,11 @@ struct Counters {
 	Counters operator+(const Counters& other) const;
 };
 
+namespace discovery {
+struct Peer;
+struct Timeouts;
+} // namespace discovery
+
 struct Client {
 	Connection conn;
 	std::string appBus;
@@ -111,8 +116,13 @@ struct Client {
 	Client(Connection connection, std::string appBus, Transport transport, Milliseconds method = {});
 	static Client bus(Connection connection, std::string appBus, Milliseconds method = {});
 	static Client p2p(Connection connection, std::string appBus, Milliseconds method = {});
+	// Only for the browse-mode engine's callAsync requests. Bind the socket
+	// to the first call's private context and drain callbacks before leaving
+	// it. The benchmark also needs synchronous calls and uses p2p above.
+	static Client enginePeer(std::string app, const std::string& address, discovery::Peer peer,
+		discovery::Timeouts limits, GCancellable* cancel);
 	Counters counters() const;
-	// Exact wire sizes require re-encoding each reply. Only enable for benchmarks.
+	// GDBus re-encodes each reply to measure its size. Only enable for benchmarks.
 	void measureReplyBytes(bool enabled = true);
 	std::optional<std::string> lost() const;
 

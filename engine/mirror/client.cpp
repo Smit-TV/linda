@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "privatePeer.hpp"
 
 #include <mutex>
 
@@ -49,7 +49,8 @@ using Message = Object<GDBusMessage>;
 Message makeCall(const Client& c, const std::string& path, const std::string& iface,
 	const std::string& member, GVariant* args) {
 	const char* dest = c.transport == Transport::Bus ? c.appBus.c_str() : nullptr;
-	if (!c.conn || (dest && (!g_dbus_is_name(dest) || c.appBus.find('\0') != std::string::npos)) ||
+	if ((!c.conn && c.transport != Transport::PeerToPeer) ||
+		(dest && (!g_dbus_is_name(dest) || c.appBus.find('\0') != std::string::npos)) ||
 		path.find('\0') != std::string::npos || !g_variant_is_object_path(path.c_str()) ||
 		iface.find('\0') != std::string::npos || !g_dbus_is_interface_name(iface.c_str()) ||
 		member.find('\0') != std::string::npos || !g_dbus_is_member_name(member.c_str()) ||
@@ -110,17 +111,16 @@ struct Client::Accounting {
 		return measure;
 	}
 
-	Reply finish(GDBusMessage* msg, GError* error, bool measureBytes) {
+	Reply finish(GDBusMessage* msg, GError* error, bool measureBytes, gsize size = 0) {
 		auto response = own(msg);
 		GErrorPtr issue(error, g_error_free);
 		auto reply = parseReply(msg, error);
-		gsize size = 0;
-		if (reply && measureBytes) {
+		if (reply && measureBytes && !size) {
 			g_free(g_dbus_message_to_blob(msg, &size, G_DBUS_CAPABILITY_FLAGS_UNIX_FD_PASSING, nullptr));
 		}
 		std::lock_guard lock(mutex);
 		if (reply)
-			counts.replyBytes += size;
+			counts.replyBytes += measureBytes ? size : 0;
 		else {
 			++counts.errors;
 			if (reply.isTimeout()) ++counts.timeouts;
@@ -129,10 +129,13 @@ struct Client::Accounting {
 		return reply;
 	}
 
-	struct Pending {
+	std::shared_ptr<PrivatePeer> peer;
+	struct Pending final : Response {
 		std::shared_ptr<Accounting> state;
 		std::function<void(Reply)> completion;
 		bool measureBytes;
+		Pending(std::shared_ptr<Accounting> s, std::function<void(Reply)> callback, bool measure)
+			: state(std::move(s)), completion(std::move(callback)), measureBytes(measure) {}
 
 		static void done(GObject* conn, GAsyncResult* result, gpointer data) noexcept {
 			std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
@@ -142,10 +145,10 @@ struct Client::Accounting {
 			pending->complete(msg, error);
 		}
 
-		void complete(GDBusMessage* msg, GError* error) noexcept {
+		void complete(GDBusMessage* msg, GError* error, gsize size = 0) noexcept override {
 			Reply reply;
 			try {
-				reply = state->finish(msg, error, measureBytes);
+				reply = state->finish(msg, error, measureBytes, size);
 			} catch (...) {
 				reply.failure.kind = FailureKind::Undecodable;
 			}
@@ -166,6 +169,13 @@ Client::Client(Connection connection, std::string app, Transport kind, Milliseco
 	if (method.count() == 0) method = Milliseconds{1000};
 }
 
+Client Client::enginePeer(std::string app, const std::string& address, discovery::Peer owner,
+	discovery::Timeouts limits, GCancellable* cancel) {
+	auto connection = engineStream(address, owner, limits.connect, cancel);
+	Client client({}, std::move(app), Transport::PeerToPeer, limits.method);
+	client.accounting->peer = std::make_shared<PrivatePeer>(std::move(connection));
+	return client;
+}
 Client Client::bus(Connection conn, std::string app, Milliseconds method) {
 	return Client(std::move(conn), std::move(app), Transport::Bus, method);
 }
@@ -190,7 +200,7 @@ Reply Client::call(const std::string& path, const std::string& iface, const std:
 	auto msg = makeCall(*this, path, iface, member, args);
 	auto measure = accounting->start();
 	GError* error = nullptr;
-	if (!msg) return accounting->finish(nullptr, nullptr, measure);
+	if (!msg || !conn) return accounting->finish(nullptr, nullptr, measure);
 	auto* reply = g_dbus_connection_send_message_with_reply_sync(conn.get(), msg.get(),
 		G_DBUS_SEND_MESSAGE_FLAGS_NONE, millis(timeout.count() ? timeout : method), nullptr, cancel, &error);
 	return accounting->finish(reply, error, measure);
@@ -201,7 +211,10 @@ void Client::callAsync(const std::string& path, const std::string& iface, const 
 	auto msg = makeCall(*this, path, iface, member, args);
 	using Pending = Accounting::Pending;
 	auto* pending = new Pending{accounting, std::move(completion), accounting->start()};
-	if (msg) {
+	if (msg && accounting->peer) {
+		accounting->peer->send(msg.get(), millis(timeout.count() ? timeout : method), cancel,
+			std::unique_ptr<Response>(pending));
+	} else if (msg && conn) {
 		g_dbus_connection_send_message_with_reply(conn.get(), msg.get(), G_DBUS_SEND_MESSAGE_FLAGS_NONE,
 			millis(timeout.count() ? timeout : method), nullptr, cancel, Pending::done, pending);
 	} else {

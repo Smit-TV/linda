@@ -3,6 +3,7 @@ mirror_lib = static_library(
   'linda-mirror',
   'app.cpp',
   'client.cpp',
+  'privatePeer.cpp',
   'decode.cpp',
   'discovery.cpp',
   'x11.cpp',
