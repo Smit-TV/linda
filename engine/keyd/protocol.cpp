@@ -12,8 +12,7 @@ template <typename T> T get(Bytes data, size_t offset) {
 }
 template <typename T> void put(Packet &p, T value) {
 	for (size_t i = 0; i < sizeof(T); ++i) {
-		p.push_back(static_cast<uint8_t>(value));
-		value >>= 8;
+		p.push_back(static_cast<uint8_t>(value >> (i * 8)));
 	}
 }
 template <typename... T> Packet message(uint8_t kind, T... values) {
