@@ -160,6 +160,9 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		f"{PREFIX}/lib/linda-gdm/lightdm/linda-lightdm",
 		f"{PREFIX}/lib/linda-gdm/linda-set-gdm-autostart",
 		f"{PREFIX}/lib/systemd/user/linda-gdm.service",
+		f"{PREFIX}/lib/systemd/user/linda-plasma.service",
+		f"{PREFIX}/lib/systemd/user/linda-plasma-orca.service",
+		f"{PREFIX}/lib/systemd/user/plasma-login-wayland.target.d/50-linda.conf",
 		f"{PREFIX}/lib/systemd/user/gnome-session@gnome-login.target.d/50-linda.conf",
 		f"{PREFIX}/share/gdm/greeter/autostart/linda-gdm.desktop",
 		f"{PREFIX}/share/polkit-1/actions/io.github.mudb0y.linda.gdm.policy",
@@ -223,6 +226,33 @@ def test_gdmLaunchersAndPolicyUseInstalledPaths(installed: Installed):
 	desktop = installed.path(f"{PREFIX}/share/gdm/greeter/autostart/linda-gdm.desktop")
 	assert f"ExecStart={command}" in unit.read_text().splitlines()
 	assert f"Exec={command}" in desktop.read_text().splitlines()
+
+
+def test_plasmaLoginReadersAreOptionalAndRestrictedToTheGreeter(installed: Installed):
+	"""Only a Plasma greeter can start a reader. Login does not depend on either reader."""
+	units = installed.path(f"{PREFIX}/lib/systemd/user")
+	dropIn = units / "plasma-login-wayland.target.d" / "50-linda.conf"
+	directives = [
+		line for line in dropIn.read_text().splitlines() if "=" in line and not line.startswith("#")
+	]
+	assert directives == ["Wants=linda-plasma.service"]
+	main = (units / "linda-plasma.service").read_text().splitlines()
+	fallback = (units / "linda-plasma-orca.service").read_text().splitlines()
+	for unit in (main, fallback):
+		assert "ConditionUser=plasmalogin" in unit
+		assert "ConditionEnvironment=XDG_SESSION_CLASS=greeter" in unit
+		assert "ConditionEnvironment=XDG_SESSION_TYPE=wayland" in unit
+		assert "ConditionPathExists=/etc/linda-plasma-enabled" in unit
+		assert "PartOf=plasma-login-wayland.target" in unit
+		assert "Requisite=plasma-login-kwin_wayland.service plasma-login.service" in unit
+	assert "ExecStart=/usr/bin/python3 -ISB /usr/lib/linda-gdm/launch.py --session-greeter" in main
+	assert "RefuseManualStart=yes" in main
+	assert "OnFailure=linda-plasma-orca.service" in main
+	assert "Conflicts=linda-plasma.service" in fallback
+	assert "After=linda-plasma.service" in fallback
+	command = next(line for line in fallback if line.startswith("ExecStart="))
+	assert "$${WAYLAND_DISPLAY:-wayland-0}" in command
+	assert command.endswith("exec /usr/bin/orca'")
 
 
 def test_installsTheGeneratedDocumentation(installed: Installed):
