@@ -8,7 +8,12 @@ The start unsets every LINDA_ variable the installation fixes, so the installed 
 dependencies through linuxPlatform.installPaths. Redirect only the staged paths under /usr to
 DESTDIR. The installed reader speaks through eSpeak NG on the PipeWire fixture.
 
-	nix develop . -c tests/linux/rig --bind SCRATCH python3 -m pytest --basetemp=SCRATCH/NAME tests/linux/test_mesonInstall.py
+Run inside the development shell with a compiled build. Meson supplies the reference documentation.
+Add LINDA_RIG_COMPOSITOR=sway for the Wayland greeter test.
+
+	scratch=$(mktemp -d)
+	meson devenv -C build --workdir "$PWD" tests/linux/rig --bind "$scratch" \
+		python3 -m pytest --basetemp="$scratch/install" tests/linux/test_mesonInstall.py
 """
 
 import json
