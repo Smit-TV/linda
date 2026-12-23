@@ -10,8 +10,6 @@ Summary:        Linux screen reader based on NVDA
 License:        GPL-2.0-or-later
 URL:            https://github.com/getlinda/linda
 Source0:        linda-%{upstream_version}.tar.gz
-Source1:        vendor.tar.zst
-BuildRequires:  cargo
 BuildRequires:  cldr-emoji-annotation
 BuildRequires:  fdupes
 BuildRequires:  gcc-c++
@@ -46,12 +44,10 @@ BuildRequires:  python313-requests
 BuildRequires:  python313-schedule
 BuildRequires:  python313-url-normalize
 BuildRequires:  python313-xkbcommon
-BuildRequires:  rust
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  sysuser-tools
 BuildRequires:  typelib-1_0-Atspi-2_0
 BuildRequires:  typelib-1_0-Gtk-3_0
-BuildRequires:  zstd
 Requires:       at-spi2-core
 # Loaded by ctypes. Linda records the ICU ABI and eSpeak's versioned data path.
 Requires:       libespeak-ng1 = %(pkg-config --modversion espeak-ng)
@@ -97,16 +93,15 @@ System service providing keyboard access to the screen reader in the
 active session. It is needed on Wayland and optional on X11.
 
 %prep
-%setup -q -n linda-%{upstream_version} -a 1
+%setup -q -n linda-%{upstream_version}
 
 %build
 %sysusers_generate_pre linux/keyd/linda-keyd.sysusers linda-keyd linda-keyd.conf
-export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
 export CXXFLAGS="%{optflags}"
 meson setup build --prefix=%{_prefix} --libdir=%{_libdir} --libexecdir=%{_libexecdir} \
     -Dpython=%{_bindir}/python3.13 -Dprivate_modules=%{private_dir} \
     -Despeak_data=%{_datadir}/espeak-ng-data-$(pkg-config --modversion espeak-ng) \
-    -Dkeyd_service=true -Dcargo_vendor_dir="$PWD/vendor"
+    -Dkeyd_service=true
 meson compile -C build -j %{_smp_build_ncpus}
 
 %install

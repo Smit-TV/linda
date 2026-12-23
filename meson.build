@@ -91,11 +91,10 @@ elif prebuilt != ''
 else
   add_languages('cpp', native: false, required: true)
   subdir('engine/pwsink')
-  subdir('engine/mirror')
-  subdir('engine/bench')
   subdir('engine/keyd')
-  cargo = find_program('cargo')
-  subdir('engine')
+  subdir('engine/mirror')
+  subdir('engine/vbufengine')
+  subdir('engine/bench')
 
   # Virtual buffer storage with the C interface in engine/vbuf. compat/ comes first on the
   # include path, so that its log.h stands in for common/log.h.
@@ -117,21 +116,7 @@ else
     install_dir: pkglibdir,
   )
 
-  vendor = get_option('cargo_vendor_dir')
-  vendor_args = vendor == '' ? [] : ['--vendor-dir', vendor]
-  cargo_target = meson.current_build_dir() / 'cargo-target'
-  engine = custom_target('engine',
-    output: 'libbre_vbuf.so',
-    command: [python, src / 'tools' / 'cargo-libraries', vendor_args, cargo, cargo_target, '@OUTDIR@'],
-    console: true,
-    depend_files: cargo_sources,
-    build_by_default: true,
-    install: true,
-    install_dir: pkglibdir,
-    install_tag: 'runtime',
-    install_mode: 'rwxr-xr-x',
-  )
-  native_targets = [vbuf, pwsink, keyd, engine]
+  native_targets = [vbuf, pwsink, keyd, vbuf_engine]
   keyd_path = keyd.full_path()
 endif
 
@@ -566,7 +551,7 @@ mathcat.SetRulesDir(sys.argv[3])
   # exports them for its own build, which would otherwise be loaded in place of this one.
   lib_dir = prebuilt == '' ? meson.current_build_dir() : prebuilt
   build_env.set('LINDA_VBUF_LIB', lib_dir / 'libnvdaVbuf.so')
-  build_env.set('LINDA_VBUF_ENGINE', lib_dir / 'libbre_vbuf.so')
+  build_env.set('LINDA_VBUF_ENGINE', prebuilt == '' ? vbuf_engine.full_path() : lib_dir / 'libbre_vbuf.so')
   build_env.set('LINDA_PWSINK_LIB', prebuilt == '' ? pwsink.full_path() : lib_dir / 'libpwsink.so')
   if private_modules != ''
     build_env.set('LINDA_PRIVATE_MODULES_DIR', private_modules)
@@ -630,7 +615,7 @@ endif
 ruff = find_program('ruff', required: false)
 if ruff.found()
   # As the dev shell checks the tree, with the scripts in tools/, which have no .py suffix.
-  tools = ['tools/build-artifacts', 'tools/cargo-libraries', 'tools/install-tree']
+  tools = ['tools/build-artifacts', 'tools/install-tree']
   if fs.is_file(src / 'tests/linux/rig-build-mounts')
     tools += ['tests/linux/rig-build-mounts']
   endif

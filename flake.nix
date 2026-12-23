@@ -100,7 +100,6 @@
           python = pythonInterpreter.withPackages pythonPackages;
 
           louisTables = "${pkgs.liblouis}/share/liblouis/tables";
-          cargoVendorDir = pkgs.rustPlatform.importCargoLock { lockFile = ./engine/Cargo.lock; };
           nvdaCldr = pkgs.callPackage ./nix/nvda-cldr.nix { };
           mathcatForC = pkgs.callPackage ./nix/mathcat-for-c.nix { };
           espeak = pkgs.callPackage ./nix/espeak-ng.nix { };
@@ -144,7 +143,6 @@
           # names as well; the program installs them from it, so that a change to the Python tree
           # rebuilds neither them nor the shell.
           libraries = pkgs.callPackage ./nix/linda.nix {
-            inherit cargoVendorDir;
             python = pythonInterpreter.withPackages pythonPackages;
             librariesOnly = true;
             keydService = true;
@@ -152,7 +150,6 @@
           linda = pkgs.callPackage ./nix/linda.nix {
             inherit
               python
-              cargoVendorDir
               runtimeEnv
               louisTables
               nvdaCldr
@@ -247,11 +244,6 @@
             nativeBuildInputs = with pkgs; [
               # The program's own; a let binding takes precedence over with.
               python
-              cargo
-              rustc
-              clippy
-              rustfmt
-              maturin
               # The pinned ruff: a let binding takes precedence over with.
               ruff
               pkg-config
@@ -358,8 +350,6 @@
 
             # Linda uses these tables and builds dictionaries from the CLDR inputs.
             LINDA_LOUIS_TABLES_DIR = "${louisTables}";
-            # The crates engine/Cargo.lock names, for a Meson build that must not fetch them.
-            LINDA_CARGO_VENDOR_DIR = "${cargoVendorDir}";
             LINDA_NVDA_CLDR_DIR = "${nvdaCldr}";
             # A distribution's CLDR data, a later release than nvda-cldr's, which
             # tools/cldrDictionaries.py generates the dictionaries from in its tests.
@@ -472,6 +462,12 @@
                 export LINDA_WINE_DIR=''${LINDA_WINE_DIR:-${wineBridge}}
               ''}
             '';
+          });
+
+          # Only the separate upstream MathCATForC package needs Cargo to
+          # prepare its offline sources for the openSUSE Build Service.
+          devShells.obs = self.devShells.${system}.default.overrideAttrs (old: {
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo pkgs.curl pkgs.zstd ];
           });
 
           devShells.python314 = devShellOn pkgs.python314 pythonPackages;

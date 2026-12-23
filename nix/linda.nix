@@ -10,8 +10,6 @@
   meson,
   ninja,
   pkg-config,
-  cargo,
-  rustc,
   nlohmann_json,
   glib,
   dbus,
@@ -30,7 +28,6 @@
   desktop-file-utils,
   appstream,
   python,
-  cargoVendorDir,
   louisTables ? null,
   nvdaCldr ? null,
   espeak ? null,
@@ -109,16 +106,12 @@ let
   # git flake, the flake's source holds only tracked files, so nothing generated in the checkout comes
   # in.
   librarySources = [
-    ../engine/meson.build
-    ../engine/Cargo.toml
-    ../engine/Cargo.lock
-    ../engine/crates
     ../engine/mirror
+    ../engine/vbufengine
     ../engine/bench
     ../engine/vbuf
     ../engine/pwsink
     ../engine/keyd
-    ../tools/cargo-libraries
   ];
   programSources = [
     ../copying.txt
@@ -162,7 +155,6 @@ stdenv.mkDerivation {
       (lib.mesonBool "program" (!librariesOnly))
       (lib.mesonBool "keyd_service" keydService)
     ]
-    ++ lib.optional buildsLibraries (lib.mesonOption "cargo_vendor_dir" "${cargoVendorDir}")
     ++ lib.optionals (!buildsLibraries) [
       (lib.mesonOption "prebuilt_libraries" "${libraries}/lib/linda")
       (lib.mesonOption "prebuilt_helpers" "${libraries}/libexec/linda")
@@ -195,10 +187,6 @@ stdenv.mkDerivation {
       ninja
       pkg-config
       python
-    ]
-    ++ lib.optionals buildsLibraries [
-      cargo
-      rustc
     ]
     ++ lib.optionals (!librariesOnly) [
       gettext
