@@ -104,3 +104,51 @@ exit 37
 		while not (tmp_path / "upgrade").exists():
 			assert time.monotonic() < deadline
 			time.sleep(0.01)
+
+
+def test_slickMenuSurvivesThePasswordFieldsFocusBounce(tmp_path: Path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+from types import SimpleNamespace
+from linuxPlatform import session
+from linuxPlatform.atspi import handler
+
+# The greeter reports the password field as focused again after selecting a menu.
+selected = ["list item", "menu"]
+def showing(window, state, count):
+	assert window == "greeter" and state == "selected"
+	return selected[:count]
+
+c = SimpleNamespace(
+	role=lambda item: item,
+	parent=lambda item: "menu bar" if item == "menu" else None,
+	toolkit=lambda node: "gtk",
+	matchesWithState=showing,
+)
+handler.client = lambda: c
+handler._rawFocusCandidate = lambda event: event[1]
+handler._topLevelOf = lambda node: "greeter"
+handler._waylandRules = False
+session.isRestrictedGreeter = lambda: True
+event = ("object:state-changed:focused", "password text", 1, 0, None)
+assert handler._focusCandidate(event) == "menu"
+selected.pop()
+assert handler._focusCandidate(event) == "password text"
+selected.append("menu")
+c.parent = lambda item: "popup menu"
+assert handler._focusCandidate(event) == "password text"
+def unexpected(*args):
+	raise AssertionError("unexpected selection query")
+
+c.matchesWithState = unexpected
+handler._waylandRules = True
+assert handler._focusCandidate(event) == "password text"
+handler._waylandRules = False
+session.isRestrictedGreeter = lambda: False
+assert handler._focusCandidate(event) == "password text"
+result = True
+""",
+	)
+	done.assertClean()
+	assert done.value is True
