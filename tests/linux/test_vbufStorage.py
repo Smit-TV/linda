@@ -1859,6 +1859,7 @@ def test_activateDeadAtSpiObjectResyncsAndRetriesWithoutClickingDesktop(tmp_path
 			buf._terminated = False
 			buf._gone = False
 			buf._tables = {}
+			buf._linkUris = {(1, 2): "https://example.org/stale"}
 			buf._loadHold = None
 			buf._unplacedFocus = None
 			buf._pendingActivateRetry = None
@@ -1892,6 +1893,7 @@ def test_activateDeadAtSpiObjectResyncsAndRetriesWithoutClickingDesktop(tmp_path
 		buf._activateNVDAObject(deadObj)
 		afterFirstTry = (list(cannotClickCalls), list(resyncCalls), list(activatedLive))
 		buf.onEngineEvents(("resync",), {})
+		assert not buf._linkUris
 		afterResync = (list(cannotClickCalls), list(activatedLive), list(reconcileCalls))
 
 		# 2. Hung app (AppHung) -> stops quietly, no resync, no cannot-click.
