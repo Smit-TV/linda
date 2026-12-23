@@ -91,6 +91,7 @@ elif prebuilt != ''
 else
   add_languages('cpp', native: false, required: true)
   subdir('engine/pwsink')
+  subdir('engine/mirror')
   subdir('engine/keyd')
   cargo = find_program('cargo')
   subdir('engine')

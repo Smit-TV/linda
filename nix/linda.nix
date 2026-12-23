@@ -111,6 +111,7 @@ let
     ../engine/Cargo.toml
     ../engine/Cargo.lock
     ../engine/crates
+    ../engine/mirror
     ../engine/vbuf
     ../engine/pwsink
     ../engine/keyd
