@@ -15,6 +15,7 @@
   nlohmann_json,
   glib,
   dbus,
+  libevdev,
   pipewire,
   gettext,
   makeWrapper,
@@ -208,7 +209,7 @@ stdenv.mkDerivation {
   # As the dev shell has them: the typelibs gi loads, GTK's SVG loader and GTK's GSettings schemas,
   # which wrapGAppsHook3 gathers for the wrappers, and what Meson asks pkg-config for.
   buildInputs =
-    lib.optionals buildsLibraries [ pipewire glib dbus nlohmann_json ]
+    lib.optionals buildsLibraries [ pipewire glib dbus libevdev nlohmann_json ]
     ++ lib.optionals (!librariesOnly) [
       at-spi2-core
       gtk3

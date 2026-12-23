@@ -1,6 +1,7 @@
 #pragma once
 #include "device.hpp"
 #include <condition_variable>
+#include <libevdev/libevdev.h>
 #include <mutex>
 #include <pthread.h>
 
@@ -8,6 +9,14 @@ namespace keyd {
 constexpr auto VIRTUAL_NAME = "Linda virtual keyboard";
 constexpr uint16_t VIRTUAL_VENDOR = 0x4c69, VIRTUAL_PRODUCT = 0x6e64;
 constexpr size_t MAX_GRABBED = 64;
+
+struct KeyboardCaps {
+	uint16_t leds = 0;
+	Range volume{};
+};
+using Probe = std::unique_ptr<libevdev, decltype(&libevdev_free)>;
+Probe newProbe();
+std::optional<KeyboardCaps> keyboardCaps(const libevdev &probe, const Description &raw);
 
 // Publish each FD before the grab ioctl. A stalled driver must not prevent
 // revocation of any other keyboard. Each worker is started before capture

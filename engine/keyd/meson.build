@@ -1,4 +1,4 @@
-keyd_deps = [dependency('dbus-1'), dependency('threads')]
+keyd_deps = [dependency('dbus-1'), dependency('libevdev'), dependency('threads')]
 keyd_core = static_library('keyd-core',
   'bus.cpp', 'common.cpp', 'core.cpp', 'evdev.cpp', 'protocol.cpp', 'server.cpp',
   'session.cpp', 'watchdog.cpp',

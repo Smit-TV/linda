@@ -81,7 +81,7 @@ Before removing the helper, make sure you can still use your desktop. On Wayland
 
 ## Build the service from source
 
-Use this route if there is no package for your system. You need Git, Meson 1.4 or newer, Ninja, Python 3, pkg-config, a C++20 compiler, Linux input headers and the development files for D-Bus. Look for `libdbus-1-dev` on Debian or Ubuntu, `dbus-devel` on Fedora, or `dbus` on Arch.
+Use this route if there is no package for your system. You need Git, Meson 1.4 or newer, Ninja, Python 3, pkg-config, a C++20 compiler, Linux input headers and the development files for D-Bus and libevdev. Look for `libdbus-1-dev` and `libevdev-dev` on Debian or Ubuntu, `dbus-devel` and `libevdev-devel` on Fedora, or `dbus` and `libevdev` on Arch.
 
 Build just the keyboard helper with its system service files. Use `/usr` so polkit can find the action. Compile and test as yourself, then install the built files as root.
 

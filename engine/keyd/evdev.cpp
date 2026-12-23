@@ -512,6 +512,51 @@ class EvVirtual final : public VirtualKeyboard {
 	}
 };
 } // namespace
+Probe newProbe() {
+	Probe probe(libevdev_new(), libevdev_free);
+	if (probe) {
+		// A null handler would fall back to libevdev's global logger.
+		libevdev_set_device_log_function(
+			probe.get(),
+			[](const libevdev *, libevdev_log_priority, void *, const char *, int, const char *, const char *,
+			   va_list) {},
+			LIBEVDEV_LOG_ERROR, nullptr);
+	}
+	return probe;
+}
+
+std::optional<KeyboardCaps> keyboardCaps(const libevdev &probe, const Description &raw) {
+	// Retain the kernel masks as a fail-closed check. A library built with
+	// older input headers may omit codes that disqualify a mixed device.
+	auto matches = [&](unsigned type, const auto &bits) {
+		for (unsigned code = 0; code < bits.size(); ++code) {
+			if (bool(libevdev_has_event_code(&probe, type, code)) != bits[code]) {
+				return false;
+			}
+		}
+		return true;
+	};
+	if (!libevdev_has_event_type(&probe, EV_KEY) || libevdev_has_event_type(&probe, EV_SW) ||
+		!matches(EV_KEY, raw.keys) || !matches(EV_REL, std::bitset<64>(raw.rel)) ||
+		!matches(EV_ABS, std::bitset<64>(raw.abs))) {
+		return {};
+	}
+	KeyboardCaps result;
+	for (auto code : LEDS) {
+		if (libevdev_has_event_code(&probe, EV_LED, code)) {
+			result.leds |= 1u << code;
+		}
+	}
+	if (raw.abs & (uint64_t{1} << ABS_VOLUME)) {
+		auto *volume = libevdev_get_abs_info(&probe, ABS_VOLUME);
+		if (!volume) {
+			return {};
+		}
+		result.volume = {volume->minimum, volume->maximum};
+	}
+	return result;
+}
+
 std::unique_ptr<Keyboard> Evdev::open(const Found &found) {
 	Fd fd(::open(found.node.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
 	if (!fd) {
@@ -521,15 +566,19 @@ std::unique_ptr<Keyboard> Evdev::open(const Found &found) {
 	if (!d || !assess(*d).keyboard) {
 		return {};
 	}
-	unsigned long leds{};
-	if (ioctl(fd.get(), EVIOCGBIT(EV_LED, sizeof(leds)), &leds) < 0) {
+	// Probe only a verified keyboard on our seat, before the first grab.
+	// libevdev borrows the descriptor. Discard its initial state and leave
+	// all event reads and loss recovery to the raw, bounded input path.
+	auto probe = newProbe();
+	// Some versions return a positive errno on queue allocation failure.
+	if (!probe || libevdev_set_fd(probe.get(), fd.get()) != 0) {
 		return {};
 	}
-	input_absinfo volume{};
-	if ((d->abs & (uint64_t{1} << ABS_VOLUME)) && ioctl(fd.get(), EVIOCGABS(ABS_VOLUME), &volume) < 0) {
+	auto caps = keyboardCaps(*probe, *d);
+	if (!caps) {
 		return {};
 	}
-	return std::make_unique<EvKeyboard>(std::move(fd), guard, leds, Range{volume.minimum, volume.maximum});
+	return std::make_unique<EvKeyboard>(std::move(fd), guard, caps->leds, caps->volume);
 }
 std::unique_ptr<Controller> Evdev::openController(const Found &found) {
 	Fd fd(::open(found.node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));

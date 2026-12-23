@@ -110,6 +110,68 @@ void capabilities() {
 		check(releasePercent(n) == std::max(0, std::min(n - 5, n * 3 / 4)));
 	}
 }
+void keyboardProbe() {
+	// A synthetic libevdev device has capabilities but no backing input fd.
+	auto probe = newProbe();
+	check(probe && libevdev_get_fd(probe.get()) == -1);
+	auto enable = [&](unsigned type, unsigned code, const void *data = nullptr) {
+		check(libevdev_enable_event_code(probe.get(), type, code, data) == 0);
+	};
+	Description raw;
+	raw.types = 1u << EV_KEY;
+	for (unsigned code = 1; code <= 31; ++code) {
+		raw.keys.set(code);
+	}
+	check(assess(raw).keyboard && !keyboardCaps(*probe, raw));
+	for (unsigned code = 1; code <= 31; ++code) {
+		enable(EV_KEY, code);
+	}
+	auto plain = keyboardCaps(*probe, raw);
+	check(plain && !plain->leds && plain->volume == Range{});
+
+	enable(EV_LED, LED_CAPSL);
+	enable(EV_LED, LED_NUML);
+	enable(EV_LED, LED_MAIL);
+	enable(EV_REL, REL_HWHEEL_HI_RES);
+	enable(EV_KEY, BTN_0);
+	input_absinfo volume{};
+	volume.minimum = -40;
+	volume.maximum = 120;
+	enable(EV_ABS, ABS_VOLUME, &volume);
+	check(!keyboardCaps(*probe, raw));
+	raw.types |= (1u << EV_LED) | (1u << EV_REL) | (1u << EV_ABS);
+	raw.keys.set(BTN_0);
+	raw.rel = uint64_t{1} << REL_HWHEEL_HI_RES;
+	raw.abs = uint64_t{1} << ABS_VOLUME;
+	auto media = keyboardCaps(*probe, raw);
+	check(assess(raw).keyboard && media && media->leds == (LOCK_CAPS | LOCK_NUM) &&
+		  media->volume == Range{-40, 120});
+	auto changed = raw;
+	changed.keys.set(KEY_MAX);
+	check(!keyboardCaps(*probe, changed));
+	changed = raw;
+	changed.abs = 0;
+	check(!keyboardCaps(*probe, changed));
+	changed = raw;
+	changed.rel |= uint64_t{1} << 63;
+	check(!keyboardCaps(*probe, changed));
+	enable(EV_REL, REL_X);
+	check(!keyboardCaps(*probe, raw));
+	check(libevdev_disable_event_code(probe.get(), EV_REL, REL_X) == 0);
+	enable(EV_SW, SW_LID);
+	check(!keyboardCaps(*probe, raw));
+
+	// An unrelated descriptor must fail setup without being closed or drained.
+	int pipe[2];
+	check(!pipe2(pipe, O_CLOEXEC | O_NONBLOCK));
+	Fd in(pipe[0]), out(pipe[1]);
+	check(write(out.get(), "x", 1) == 1);
+	auto invalid = newProbe();
+	check(invalid && libevdev_set_fd(invalid.get(), in.get()) < 0);
+	invalid.reset();
+	char byte{};
+	check(read(in.get(), &byte, 1) == 1 && byte == 'x');
+}
 void lightsAndFrames() {
 	Lights lights;
 	check(lights.own(LOCK_CAPS, LEDS) == Events{{EV_LED, LED_CAPSL, 1}});
@@ -325,6 +387,7 @@ void boundedCommandLine() {
 void systemTests() {
 	wireFormat();
 	capabilities();
+	keyboardProbe();
 	lightsAndFrames();
 	authorization();
 	boundedCommandLine();

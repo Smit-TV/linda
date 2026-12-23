@@ -23,6 +23,7 @@ BuildRequires:  meson >= 1.4
 BuildRequires:  ninja
 BuildRequires:  pkgconfig(atspi-2)
 BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(libevdev)
 BuildRequires:  pkgconfig(espeak-ng)
 BuildRequires:  pkgconfig(gio-unix-2.0)
 BuildRequires:  pkgconfig(glib-2.0)

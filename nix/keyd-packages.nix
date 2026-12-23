@@ -39,7 +39,7 @@ let
       pkgs.pkg-config
       pkgs.python3
     ];
-    buildInputs = [ dbus ];
+    buildInputs = [ dbus static.libevdev ];
     mesonFlags = [
       "-Dprogram=false"
       "-Dkeyd_only=true"
