@@ -57,7 +57,7 @@ CONTROLLER_KIND_BUTTON, CONTROLLER_KIND_AXIS = 1, 2
 #: The value of VERDICT that holds a press longer, with FEATURE_WAIT.
 VERDICT_WAIT = 2
 #: Seconds from the helper's reading of a press held by VERDICT_WAIT after which it passes the key on;
-#: protocol.rs's own, as WELCOME does not carry it.
+#: protocol.hpp's own, as WELCOME does not carry it.
 VERDICT_WAIT_TIMEOUT = 0.6
 #: KEY's flags: the press wants a verdict; the helper made the event, as the release of a key held on
 #: a keyboard that vanished; the client typed the key.

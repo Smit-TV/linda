@@ -25,14 +25,14 @@ meson setup build \
   -Dicu_lib_dir="$LINDA_ICU_LIB_DIR" \
   -Dmathcat_library="$LINDA_MATHCAT_LIB" -Dmathcat_data="$LINDA_MATHCAT_DIR" \
   -Dopenevv_driver="$LINDA_OPENEVV_DRIVER_DIR" \
-  -Dcargo_vendor_dir="$LINDA_CARGO_VENDOR_DIR"
+  -Drig_tests=enabled
 ```
 
-For a build directory created before the MathCATForC split, register the new options with `meson configure` first. This also selects the smaller set of engine dependencies.
+For a build directory created before the MathCATForC split, register the new options with `meson configure` first. The development build enables tests that use the sandboxed rig.
 
 ```sh
 meson configure build -Dmathcat_library="$LINDA_MATHCAT_LIB" \
-  -Dmathcat_data="$LINDA_MATHCAT_DIR" -Dcargo_vendor_dir="$LINDA_CARGO_VENDOR_DIR"
+  -Dmathcat_data="$LINDA_MATHCAT_DIR" -Drig_tests=enabled
 ```
 
 Compile the native code and generate the application data. Repeat this step after changing native code.
@@ -84,10 +84,13 @@ LINDA_RIG_COMPOSITOR=sway meson devenv -C build --workdir "$PWD" \
   tests/linux/rig python3 -m pytest -q tests/linux/test_waylandProxyApp.py
 ```
 
-For the Rust virtual buffer engine, run Cargo from `engine` so it finds the rig runner.
+The engine suite runs native tests for audio, keyboard capture, AT-SPI and browse mode.
+Configure with `-Drig_tests=enabled` to include the tests that use the sandboxed desktop and its private buses.
+The keyboard tests use mock devices. Run the VM checks to exercise the kernel input path.
 
 ```sh
-(cd engine && cargo test --offline -p linda-vbufengine)
+LINDA_RIG_WM=marco meson test -C build --suite engine --print-errorlogs
+nix build .#checks.x86_64-linux.vm .#checks.x86_64-linux.vm-wayland --no-link
 ```
 
 See [tests by component](../AGENTS.md#common-targeted-suites) for browser, terminal and keyboard tests.
@@ -98,7 +101,7 @@ Meson also supports a build outside Nix. The installed launcher uses the interpr
 
 ### Dependencies
 
-* Use Meson 1.4 or newer, Ninja, pkg-config, gettext, a C++20 compiler, Rust 1.89 or newer with Cargo, and libclang. Install the development files for PipeWire, AT-SPI, ICU and liblouis.
+* Use Meson 1.4 or newer, Ninja, pkg-config, gettext, and a C++20 compiler. Install Linux input headers, nlohmann/json and the development files for PipeWire 0.3.50 or newer, GLib with GIO Unix, D-Bus, libevdev, AT-SPI, ICU and liblouis. Linda builds its native components directly with Meson. To build just the keyboard service, follow [the smaller dependency list](wayland.md#build-the-service-from-source).
 * Use Python 3.13 or newer. [meson.build](../meson.build) lists and probes required modules and GObject typelibs. Read its warnings about optional modules, including `brlapi`, `pywayland`, `fast_diff_match_patch`, `fuzzysearch` and `bleak`. For example, BRLTTY needs BrlAPI bindings for the selected interpreter.
 * Linda needs wxPython 4.3.2 or newer for accessible GTK lists. With `-Dprivate_modules=/absolute/path`, Meson and Linda look in that directory before the interpreter's own modules. This lets a package provide its own wxPython.
 * Install [MathCATForC 0.7.2 and its rules](../packaging/mathcat/README.md) as a separate runtime dependency. Meson checks for `libmathcat_c.so.0.7.2` in the library directory and `mathcat/Rules` under the data directory. For other locations pass `-Dmathcat_library=/absolute/path/to/the/library` and `-Dmathcat_data=/absolute/path/to/mathcat`. The latter contains `Rules`. The libraries-only and standalone keyboard service builds need neither.

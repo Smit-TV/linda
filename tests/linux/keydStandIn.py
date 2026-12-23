@@ -150,7 +150,7 @@ def code(name: str) -> int:
 
 
 def isVirtualKey(evdev: int) -> bool:
-	"""Whether the virtual keyboard can send the code, as protocol.rs's is_virtual_key has it."""
+	"""Whether the virtual keyboard can send the code, as keys.hpp's isVirtualKey has it."""
 	return 1 <= evdev <= 0xFF or 0x160 <= evdev <= 0x21F or 0x224 <= evdev <= 0x2BF or 0x2E8 <= evdev <= 0x2FF
 
 

@@ -8,7 +8,7 @@ pass or keep each key, type keys, or send rubbish.
 serve takes requests on DIRECTORY/NAME.sock and records, one JSON object a line in DIRECTORY/NAME.jsonl,
 every message it gets from the helper and every one it sends but heartbeats, each with "t", the
 guest's CLOCK_MONOTONIC when it was read or sent, "dir", "in" or "out", and "type", the message's
-name in protocol.rs, with its fields; reasons and statuses by their names there. A KEY record has
+name in protocol.hpp, with its fields; reasons and statuses by their names there. A KEY record has
 "key", the evdev name of its code, too.
 
 A request is one JSON object, answered by one:
@@ -103,7 +103,7 @@ def keyName(code: int) -> str:
 
 
 def decode(message: bytes) -> dict:
-	"""A helper's message as a record, by protocol.rs's layouts."""
+	"""A helper's message as a record, by protocol.hpp's layouts."""
 	kind = message[0]
 	if kind == WELCOME:
 		_, version, features, verdict, interval, timeout, span = struct.unpack("<BHIHHHH", message)
