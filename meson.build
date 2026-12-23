@@ -388,6 +388,11 @@ mathcat.SetRulesDir(sys.argv[3])
       install_dir: user_units / 'gnome-session@gnome-login.target.d',
       install_tag: 'runtime',
     )
+    # LightDM caches the wrapper path. Administrators copy these templates into
+    # /etc so an already running display manager still has a wrapper after removal.
+    install_data('linux/lightdm/50-linda.conf', 'linux/lightdm/linda-lightdm',
+      install_dir: gdm_dir / 'lightdm', install_tag: 'runtime',
+    )
     install_data('linux/gdm/linda-set-gdm-autostart',
       install_dir: gdm_dir,
       install_tag: 'runtime',

@@ -131,6 +131,8 @@ To remove the profile installation, first disable [automatic startup](#start-lin
 
 ## Start Linda when you sign in
 
+For speech before entering your password with LightDM GTK Greeter or Slick Greeter, see [LightDM login screen speech](lightdm.md).
+
 Once the installed `linda` command works, open Linda+N, Preferences, Settings, General. Select **Start Linda after I sign in** and save the change. Clear the same checkbox to turn it off. A trial copy started with `nix run` may have no lasting launcher to use after an update.
 
 * **MATE** also lets you register Linda as the desktop's preferred screen reader. Run `linda --register-desktop` to select it and enable startup. Run `linda --unregister-desktop` to restore MATE's defaults and turn Linda's startup off.
