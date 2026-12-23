@@ -156,6 +156,8 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 		f"{PREFIX}/share/man/man1/linda.1",
 		f"{PREFIX}/share/man/man1/linda-say.1",
 		f"{PREFIX}/lib/linda-gdm/launch.py",
+		f"{PREFIX}/lib/linda-gdm/lightdm/50-linda.conf",
+		f"{PREFIX}/lib/linda-gdm/lightdm/linda-lightdm",
 		f"{PREFIX}/lib/linda-gdm/linda-set-gdm-autostart",
 		f"{PREFIX}/lib/systemd/user/linda-gdm.service",
 		f"{PREFIX}/lib/systemd/user/gnome-session@gnome-login.target.d/50-linda.conf",

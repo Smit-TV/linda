@@ -136,5 +136,7 @@ lib.mapAttrs' (name: value: lib.nameValuePair "vm-${name}" value) checks
 // {
   vm = pkgs.linkFarm "linda-keys-vm" (lib.filterAttrs (name: _: !isWayland name) checks);
   vm-wayland = pkgs.linkFarm "linda-keys-vm-wayland" (lib.filterAttrs (name: _: isWayland name) checks);
+  vm-lightdmGtk = import ./lightdmLogin.nix { inherit pkgs tools; };
+  vm-lightdmSlick = import ./lightdmLogin.nix { inherit pkgs tools; slick = true; };
   linda-with-test-hooks = lindaWithHooks;
 }
