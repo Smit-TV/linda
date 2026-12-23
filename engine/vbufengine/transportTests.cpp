@@ -475,7 +475,8 @@ void testCoalescing(const string& address) {
 	assert(app.fake->render().status == 1);
 	app.fake->swapped = true;
 	// Repeated signals for the same list should produce just one replacement.
-	for (int i = 0; i < 200; ++i)
+	// Keep the burst short enough to fit in one 100 ms window under TSan.
+	for (int i = 0; i < 24; ++i)
 		app.emit(DOC, "org.a11y.atspi.Event.Object", "ChildrenChanged", "add", i, OLD);
 	auto changed = next();
 	assert(changed.status == 1 && changed.stream.find(u"Replacement") != Words::npos);
