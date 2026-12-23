@@ -184,6 +184,40 @@ void cancelledAdmissions() {
 	check(rig.until(first, GOODBYE) == goodbye(Goodbye::NotAuthorized, "denied"));
 	check(calls == 1);
 }
+void inheritedFiles() {
+	Temp dir;
+	auto path = dir.path + "/sock";
+	auto child = fork();
+	check(child >= 0);
+	if (!child) {
+		check(!setenv("LISTEN_PID", "0", 1));
+		check(!setenv("LISTEN_FDS", "1", 1));
+		check(!setenv("LISTEN_FDNAMES", "linda-pointer", 1));
+		check(serviceFiles() == ServiceFiles{});
+		check(!setenv("LISTEN_PID", std::to_string(getpid()).c_str(), 1));
+		check(serviceFiles() == ServiceFiles{-1, 3});
+		// With the pointer as the only inherited fd, listener must open its own socket.
+		Fd unused(open("/dev/null", O_RDWR));
+		check(unused && dup2(unused.get(), 3) == 3);
+		Fd server = listener(path);
+		check(server && server.get() != 3 && fcntl(3, F_GETFD) >= 0);
+		check(!setenv("LISTEN_FDS", "2", 1));
+		check(!setenv("LISTEN_FDNAMES", "linda.socket:linda-pointer", 1));
+		check(serviceFiles() == ServiceFiles{3, 4});
+		check(!setenv("LISTEN_FDNAMES", "linda-pointer:linda.socket", 1));
+		check(serviceFiles() == ServiceFiles{4, 3});
+		check(!setenv("LISTEN_FDNAMES", "linda-pointer:linda-pointer", 1));
+		check(serviceFiles() == ServiceFiles{});
+		check(!setenv("LISTEN_FDS", "1", 1));
+		check(!unsetenv("LISTEN_FDNAMES"));
+		check(serviceFiles() == ServiceFiles{3, -1});
+		check(dup2(server.get(), 3) == 3);
+		check(listener(path).get() == 3);
+		_exit(0);
+	}
+	int status{};
+	check(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+}
 void pidfd() {
 	Temp dir;
 	auto path = dir.path + "/sock";
@@ -378,6 +412,7 @@ void stalledLogging() {
 }
 } // namespace
 void serverTests() {
+	inheritedFiles();
 	pidfd();
 	socketMessages();
 	overflow();

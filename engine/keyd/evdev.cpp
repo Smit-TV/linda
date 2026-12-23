@@ -1,6 +1,5 @@
 #include "evdev.hpp"
 #include <charconv>
-#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
@@ -104,15 +103,10 @@ void Grabs::releaseAll() {
 // OpenFile= supplies a second independent open, at fd 3 for this unit. A dup of the
 // keyboard's open would share its device. Never reopen the path with extra privileges.
 static Fd takePointerInput() {
-	auto variable = [](const char *name) {
-		const char *value = std::getenv(name);
-		return std::string_view(value ? value : "");
-	};
-	if (variable("LISTEN_PID") != std::to_string(getpid()) || variable("LISTEN_FDS") != "1" ||
-		variable("LISTEN_FDNAMES") != "linda-pointer") {
+	int fd = serviceFiles().pointer;
+	if (fd < 0) {
 		return {};
 	}
-	constexpr int fd = 3;
 	struct stat st{};
 	int flags = fcntl(fd, F_GETFL);
 	if (flags < 0 || (flags & O_ACCMODE) != O_RDWR || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
