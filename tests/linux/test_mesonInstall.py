@@ -338,16 +338,23 @@ def test_installedCopyStartsSpeaksAndExits(installed: Installed, pipewire: Pipew
 	assert harness.changedPaths(before, harness.treeState(installed.destDir)) == []
 
 
-@pytest.mark.rigSession("wayland")
+@pytest.mark.parametrize(
+	("option", "pattern"),
+	[
+		pytest.param("--gdm-greeter", "linda-gdm-*", marks=pytest.mark.rigSession("wayland")),
+		("--session-greeter", "linda-greeter-*"),
+	],
+)
 def test_installedGreeterSoundsAndRemovesItsProfile(
-	installed: Installed, pipewire: PipewireFixture, tmp_path: Path
+	installed: Installed, pipewire: PipewireFixture, tmp_path: Path, option: str, pattern: str
 ):
-	"""Start the installed reader in the rig's Wayland session and stop it as the GDM supervisor does."""
+	"""Start the staged reader in the rig and stop it as a greeter supervisor does."""
 	# The rig has neither a system GDM preference nor a root-owned installation. Use a private flag
 	# and the import paths Meson recorded, leaving the administrator helper out of this test.
 	guard = runpy.run_path(str(installed.path(f"{PREFIX}/lib/linda-gdm/launch.py")))
 	flag = tmp_path / "linda-gdm-enabled"
-	flag.touch()
+	if option == "--gdm-greeter":
+		flag.touch()
 	code = f"""
 import sys
 sys.path[:] = {[str(installed.appDir), *guard["IMPORTS"]]!r}
@@ -359,17 +366,17 @@ linda.main()
 	environment = installedEnvironment(installed)
 	environment["XDG_SESSION_CLASS"] = "greeter"
 	runtime = Path(environment["XDG_RUNTIME_DIR"])
-	before = set(runtime.glob("linda-gdm-*"))
+	before = set(runtime.glob(pattern))
 	monitor = pipewire.monitor()
 	started = time.monotonic_ns()
 	process = subprocess.Popen(
-		[sys.executable, "-ISB", "-c", code, "--gdm-greeter"],
+		[sys.executable, "-ISB", "-c", code, option],
 		env=environment,
 	)
 	try:
 		heard = monitor.soundAfter(started, timeout=STARTUP_BOUND)
 		monitor.silenceAfter(heard, timeout=STARTUP_BOUND)
-		(profile,) = set(runtime.glob("linda-gdm-*")) - before
+		(profile,) = set(runtime.glob(pattern)) - before
 		assert profile.is_dir() and profile.stat().st_mode & 0o777 == 0o700
 		process.terminate()
 		assert process.wait(SHUTDOWN_BOUND) == 0
@@ -633,3 +640,37 @@ def test_manualPagesNameEveryOptionTheHelpDoes(installed: Installed, tmp_path: P
 		# NVDA's help mentions --loglevel in passing, a spelling no option has.
 		missing = sorted(option for option in options - {"--loglevel"} if option not in manual)
 		assert not missing, (page, missing)
+
+
+def test_installedSessionReaderChecksContextAndRuntime(installed: Installed, monkeypatch: pytest.MonkeyPatch):
+	"""Use the staged launcher without root or a login session on the host."""
+	guard = runpy.run_path(str(installed.path(f"{PREFIX}/lib/linda-gdm/launch.py")))
+	start = guard["main"]
+	argv = ["launch.py", "--session-greeter"]
+	monkeypatch.setattr(sys, "argv", argv)
+	monkeypatch.setenv("XDG_SESSION_CLASS", "user")
+	with pytest.raises(SystemExit) as failure:
+		start()
+	assert failure.value.code == 2
+	monkeypatch.setenv("XDG_SESSION_CLASS", "greeter")
+	with monkeypatch.context() as root:
+		root.setattr(os, "geteuid", lambda: 0)
+		with pytest.raises(SystemExit) as failure:
+			start()
+		assert failure.value.code == 2
+	# The staged files aren't root-owned. The real trust check must reject them.
+	with pytest.raises(SystemExit) as failure:
+		start()
+	assert "not owned by root" in str(failure.value) or "writable by its group" in str(failure.value)
+	calls = []
+	monkeypatch.setitem(start.__globals__, "verify", lambda **kwargs: [])
+	monkeypatch.setattr(os, "execve", lambda *args: calls.append(args))
+	monkeypatch.setenv("LINDA_TEST_HOOKS_DIR", "/unused")
+	monkeypatch.setenv("PYTHONPATH", "/unused")
+	start()
+	((python, arguments, env),) = calls
+	assert python == guard["PYTHON"]
+	assert arguments[1:3] == ["-ISB", "-c"]
+	assert arguments[4:] == ["--session-greeter"]
+	assert env["DBUS_SESSION_BUS_ADDRESS"] == os.environ["DBUS_SESSION_BUS_ADDRESS"]
+	assert "LINDA_TEST_HOOKS_DIR" not in env and "PYTHONPATH" not in env

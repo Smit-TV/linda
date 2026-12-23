@@ -1264,7 +1264,7 @@ def _onEvent(eventType: str, source: Node | None, detail1: int, detail2: int, an
 		# Qt sends what is typed into a password field in clear.
 		from linuxPlatform import session
 
-		if session.isGdmGreeter() or _isPasswordText(source):
+		if session.isRestrictedGreeter() or _isPasswordText(source):
 			anyData = None
 	elif eventType == "object:property-change:accessible-role":
 		_roles.pop(source.key, None)
