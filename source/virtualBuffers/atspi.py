@@ -597,6 +597,13 @@ MAX_HELD_FOCUS_ENTERED = 64
 
 class AtSpiBuffer(VirtualBuffer):
 	TextInfo = AtSpiBufferTextInfo
+	# Gecko can put AT-SPI focus on the menu itself. Give it Escape just as we do for its items.
+	IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES = (
+		VirtualBuffer.IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES
+		| {
+			Role.POPUPMENU,
+		}
+	)
 
 	def __init__(self, rootNVDAObject):
 		root = rootNVDAObject.node
