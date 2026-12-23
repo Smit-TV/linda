@@ -56,7 +56,8 @@ TYPE_MODES = {"decide": 0, "inject": 1}
 	TYPED,
 	VIRTUAL,
 	CONTROLLER_INPUT,
-) = range(0x81, 0x8C)
+	POINTED,
+) = range(0x81, 0x8D)
 KEY_ASK, KEY_SYNTHETIC, KEY_TYPED = 0x01, 0x02, 0x04
 RELEASED_REASONS = {
 	1: "STOPPED",
@@ -162,6 +163,9 @@ def decode(message: bytes) -> dict:
 	if kind == VIRTUAL:
 		status = struct.unpack("<BB", message)[1]
 		return {"type": "VIRTUAL", "status": VIRTUAL_STATUSES.get(status, status)}
+	if kind == POINTED:
+		_, tag, outcome = struct.unpack("<BIB", message)
+		return {"type": "POINTED", "tag": tag, "outcome": outcome}
 	if kind == CONTROLLER_INPUT:
 		ctrlKind = struct.unpack("<BB", message)[1]
 		return {"type": "CONTROLLER_INPUT", "kind": CONTROLLER_KINDS.get(ctrlKind, ctrlKind)}

@@ -321,11 +321,14 @@ void watchdog() {
 			++revoked;
 		},
 		[](int fd) {
-			if (fd == 88) {
+			if (fd == 88 || fd == 89) {
 				++destroyed;
 			}
 		});
 	check(!grabs.holding());
+	grabs.setHeldPointer(89);
+	check(grabs.holding());
+	grabs.setHeldPointer(-1);
 	grabs.setVirtual(88);
 	check(!grabs.holding());
 	grabs.setVirtualHeld(true);
@@ -337,6 +340,7 @@ void watchdog() {
 	}
 	check(!grabs.add(200));
 	grabs.remove(1);
+	grabs.setHeldPointer(89);
 	check(grabs.holding());
 	Progress progress;
 	progress.turned(Clock::now() - 2s, {});
@@ -345,7 +349,7 @@ void watchdog() {
 	while (!ended && Clock::now() < end) {
 		std::this_thread::sleep_for(1ms);
 	}
-	check(ended && destroyed == 1 && revoked == MAX_GRABBED - 2);
+	check(ended && destroyed == 2 && revoked == MAX_GRABBED - 2);
 	hang = false;
 }
 void stalledLogging() {

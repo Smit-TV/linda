@@ -67,10 +67,10 @@ def run(ground: "Ground") -> None:
 		assert int(status["CapEff"], 16) == 0 and int(status["CapPrm"], 16) == 0, status["CapEff"]
 		# Not dumpable, so its /proc entries are root's.
 		assert ground.shell(f"stat -c %U /proc/{pid}/environ").strip() == "root"
-		# /dev/uinput it has from systemd, opened, with no access of its own; its standard input and
-		# output are /dev/null after it has taken the device to a descriptor of its own.
+		# Two independent opens of /dev/uinput from systemd, no access of its own.
+		# Standard input and output are /dev/null after taking the keyboard descriptor.
 		held = ground.shell(f"ls -l /proc/{pid}/fd | grep -c ' -> /dev/uinput$' || true").strip()
-		assert held == "1", ground.shell(f"ls -l /proc/{pid}/fd")
+		assert held == "2", ground.shell(f"ls -l /proc/{pid}/fd")
 		assert ground.shell(f"readlink /proc/{pid}/fd/0 /proc/{pid}/fd/1").split() == ["/dev/null"] * 2
 		assert "linda-keyd" not in ground.shell("getfacl -cp /dev/uinput")
 		socket = ground.shell("stat -c '%A %U' /run/linda-keyd/socket /run/linda-keyd").splitlines()
