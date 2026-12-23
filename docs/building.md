@@ -97,6 +97,28 @@ nix build .#checks.x86_64-linux.vm .#checks.x86_64-linux.vm-wayland --no-link
 
 See [tests by component](../AGENTS.md#common-targeted-suites) for browser, terminal and keyboard tests.
 
+### Measure browse mode in Firefox
+
+Use the large-page test to check when Linda speaks the title and first line, responds to a
+command during loading and reaches the last line. The engine can read replies from a verified
+private AT-SPI connection in its own event loop. It uses GDBus for the shared accessibility bus.
+
+```sh
+LINDA_RIG_WM=marco meson devenv -C build --workdir "$PWD" \
+  tests/linux/rig python3 -m pytest -q tests/linux/test_browseUsable.py
+```
+
+The standalone `linda-bench` tool compares ways to fetch and update accessibility trees.
+It uses GDBus for both shared and private connections and counts reply bytes. Its timings
+measure those operations separately from the screen reader's loading and speech times.
+
+```sh
+results=$(mktemp -d)
+LINDA_RIG_WM=marco meson devenv -C build --workdir "$PWD" \
+  tests/linux/rig --bind "$results" tests/linux/bench/run normal "$results" 1
+python3 tests/linux/bench/summarize.py "$results"
+```
+
 ## Build with distribution tools
 
 Meson also supports a build outside Nix. The installed launcher uses the interpreter selected at configure time. Activate your virtual environment before setup or pass `-Dpython=/absolute/path/to/python3`. For a package, choose an interpreter that will exist on the user's system.
