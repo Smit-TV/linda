@@ -28,11 +28,13 @@ meson setup build \
   -Drig_tests=enabled
 ```
 
-For a build directory created before the MathCATForC split, register the new options with `meson configure` first. The development build enables tests that use the sandboxed rig.
+If you already have a build directory from before the C++ migration, enter the updated
+development shell and refresh Meson's saved dependency search paths. This also selects the
+separate MathCATForC runtime. Meson accepts the old `cargo_vendor_dir` setting and ignores it.
 
 ```sh
-meson configure build -Dmathcat_library="$LINDA_MATHCAT_LIB" \
-  -Dmathcat_data="$LINDA_MATHCAT_DIR" -Drig_tests=enabled
+meson setup --reconfigure build -Dpkg_config_path="$(printf '%s' "$PKG_CONFIG_PATH" | tr ':' ',')" \
+  -Dmathcat_library="$LINDA_MATHCAT_LIB" -Dmathcat_data="$LINDA_MATHCAT_DIR" -Drig_tests=enabled
 ```
 
 Compile the native code and generate the application data. Repeat this step after changing native code.
