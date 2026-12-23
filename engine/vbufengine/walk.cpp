@@ -11,12 +11,14 @@ using mirror::IFACE_TEXT;
 namespace decode = mirror::decode;
 
 namespace {
-// Shared-bus traffic and interactive updates keep four calls outstanding.
-// A large initial private walk can pipeline more small calls to cover GDBus
-// dispatch latency. At most one GetTree or GetMatches runs in either case.
+// Shared-bus traffic and partial updates keep four calls outstanding. Large
+// private walks pipeline more small calls to cover GDBus dispatch latency,
+// but never queue two expensive collection requests on the application's
+// main thread. Stop reading ahead when enough ordinary work is ready.
 constexpr size_t WINDOW = 4;
 constexpr size_t BULK_WINDOW = 8;
 constexpr size_t BULK_OBJECTS = 256;
+constexpr size_t PREFETCH_BACKLOG = 128;
 constexpr int32_t SUBTREE_LIMIT = 200;
 constexpr size_t PARENT_TREE_CHILDREN = 16;
 constexpr char TABLE[] = "org.a11y.atspi.Table";
@@ -258,7 +260,9 @@ void Walk::pump() {
 			!outer && client.transport == mirror::Transport::PeerToPeer && objects.size() >= BULK_OBJECTS;
 		while (inFlight < (bulk ? BULK_WINDOW : WINDOW)) {
 			Work w;
-			if (!heavyInFlight && !heavy.empty() && (heap.empty() || heavy.top().key <= heap.top().key)) {
+			const bool prefetch = bulk && heap.size() <= PREFETCH_BACKLOG;
+			if (!heavyInFlight && !heavy.empty() &&
+				(prefetch || heap.empty() || heavy.top().key <= heap.top().key)) {
 				heavyInFlight = true;
 				w = heavy.top();
 				heavy.pop();

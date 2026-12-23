@@ -50,6 +50,8 @@ struct Fake {
 	std::atomic<bool> checkRetryOrder{};
 	std::atomic<int> rootRoles{};
 	std::promise<Message> childList, childProbe;
+	std::atomic<bool> checkBulk{};
+	std::atomic<int> probes{}, heldSmall{}, heldHeavy{};
 	vector<Message> pendingRegistration;
 	Message held;
 	std::atomic<bool> verifyPipeline{};
@@ -66,7 +68,14 @@ struct Fake {
 	GVariant* children() const {
 		GVariantBuilder b;
 		g_variant_builder_init(&b, G_VARIANT_TYPE("a(so)"));
-		g_variant_builder_add(&b, "(so)", bus.c_str(), swapped ? OLD : CHILD);
+		if (checkBulk) {
+			for (int i = 0; i < 256; ++i) {
+				auto path = "/child/" + std::to_string(i);
+				g_variant_builder_add(&b, "(so)", bus.c_str(), path.c_str());
+			}
+		} else {
+			g_variant_builder_add(&b, "(so)", bus.c_str(), swapped ? OLD : CHILD);
+		}
 		return g_variant_new("(a(so))", &b);
 	}
 	GVariant* document() {
@@ -86,6 +95,17 @@ struct Fake {
 		}
 		bool root = path == DOC || path == SIBLING;
 		++calls;
+		if (checkBulk && path.starts_with("/child/")) {
+			// Refuse three probes so the walk asks for individual properties.
+			// Hold everything else to measure both limits without racing replies.
+			if (member != "GetMatches")
+				++heldSmall;
+			else if (++probes <= 3)
+				answer(conn, call, nullptr);
+			else
+				++heldHeavy;
+			return;
+		}
 		if (checkRetryOrder) {
 			if (root && member == "GetRole" && ++rootRoles == 1) return;
 			if (root && member == "GetChildren") {
@@ -339,6 +359,13 @@ void testPeer(const string& address, bool disconnect) {
 	} else {
 		assert(first.info["transport"] == "peer-to-peer");
 		assert(!first.info.contains("peerToPeerFailed"));
+		app.fake->checkBulk = true;
+		auto large = std::async(std::launch::async, [&] { return app.fake->render(SIBLING); });
+		until([&] { return app.fake->heldSmall + app.fake->heldHeavy >= 8; });
+		assert(app.fake->heldSmall == 7 && app.fake->heldHeavy == 1);
+		bre_vbuf_unwatch(app.fake->bus.c_str(), SIBLING);
+		assert(large.get().info["error"] == "unwatched");
+		app.fake->checkBulk = false;
 		app.fake->closePeer = true;
 		bre_vbuf_resync(app.fake->bus.c_str(), DOC);
 		auto replaced = next();
