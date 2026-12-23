@@ -2,12 +2,6 @@
 cargo_sources = files(
   'Cargo.toml',
   'Cargo.lock',
-  'crates/bench/Cargo.toml',
-  'crates/bench/src/fetchcmd.rs',
-  'crates/bench/src/main.rs',
-  'crates/bench/src/mirrorcmd.rs',
-  'crates/bench/src/procstat.rs',
-  'crates/bench/tests/guard.rs',
   'crates/mirror/Cargo.toml',
   'crates/mirror/src/app.rs',
   'crates/mirror/src/client.rs',

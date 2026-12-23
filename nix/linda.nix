@@ -12,6 +12,7 @@
   pkg-config,
   cargo,
   rustc,
+  nlohmann_json,
   glib,
   dbus,
   pipewire,
@@ -112,6 +113,7 @@ let
     ../engine/Cargo.lock
     ../engine/crates
     ../engine/mirror
+    ../engine/bench
     ../engine/vbuf
     ../engine/pwsink
     ../engine/keyd
@@ -151,7 +153,7 @@ stdenv.mkDerivation {
 
   # pwmon records a sink's monitor for the tests. It goes to an output of its own, so that the
   # program's package, which takes only the libraries, never holds a program that records sound.
-  outputs = [ "out" ] ++ lib.optional librariesOnly "pwmon";
+  outputs = [ "out" ] ++ lib.optionals librariesOnly [ "pwmon" "bench" ];
 
   mesonBuildType = "release";
   mesonFlags =
@@ -206,7 +208,7 @@ stdenv.mkDerivation {
   # As the dev shell has them: the typelibs gi loads, GTK's SVG loader and GTK's GSettings schemas,
   # which wrapGAppsHook3 gathers for the wrappers, and what Meson asks pkg-config for.
   buildInputs =
-    lib.optionals buildsLibraries [ pipewire glib dbus ]
+    lib.optionals buildsLibraries [ pipewire glib dbus nlohmann_json ]
     ++ lib.optionals (!librariesOnly) [
       at-spi2-core
       gtk3
@@ -235,11 +237,12 @@ stdenv.mkDerivation {
   ];
 
   postBuild = lib.optionalString librariesOnly ''
-    ninja engine/pwsink/pwmon
+    ninja -j "$NIX_BUILD_CORES" engine/pwsink/pwmon engine/bench/linda-bench
   '';
 
   postInstall = lib.optionalString librariesOnly ''
     install -Dm755 engine/pwsink/pwmon "$pwmon/bin/pwmon"
+    install -Dm755 engine/bench/linda-bench "$bench/bin/linda-bench"
   '';
 
   # After wrapGAppsHook3 has gathered its arguments.

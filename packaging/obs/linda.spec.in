@@ -29,6 +29,7 @@ BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(icu-uc)
 BuildRequires:  pkgconfig(liblouis)
 BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.50
+BuildRequires:  pkgconfig(nlohmann_json)
 BuildRequires:  python3-louis
 BuildRequires:  python313
 BuildRequires:  python313-Markdown

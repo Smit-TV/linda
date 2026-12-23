@@ -180,24 +180,6 @@
             meta = { inherit description; };
           };
 
-          bench = pkgs.rustPlatform.buildRustPackage {
-            pname = "linda-bench";
-            inherit ((lib.importTOML ./engine/Cargo.toml).workspace.package) version;
-            src = lib.fileset.toSource {
-              root = ./engine;
-              fileset = lib.fileset.unions [
-                ./engine/Cargo.toml
-                ./engine/Cargo.lock
-                ./engine/crates
-              ];
-            };
-            cargoLock.lockFile = ./engine/Cargo.lock;
-            cargoBuildFlags = [ "--package" "linda-bench" ];
-            # The engine's tests speak D-Bus and refuse to run outside tests/linux/rig,
-            # which a Nix build cannot enter; cargo test in engine/ runs them there.
-            doCheck = false;
-          };
-
           # Cross-compilers and static mcfgthread libraries for Wine-side 32-bit and 64-bit PE targets.
           mingw64Cc = pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.cc;
           mingw32Cc = pkgs.pkgsCross.mingw-msvcrt-i686.stdenv.cc;
@@ -243,7 +225,7 @@
               ;
             nvda-cldr = nvdaCldr;
             mathcat-for-c = mathcatForC;
-            linda-bench = bench;
+            linda-bench = libraries.bench;
             espeak-ng = espeak;
             openevv-libeci = openevvLibeci;
             openevv-driver = openevvDriver;
@@ -336,7 +318,7 @@
             # the daemon tools on its PATH.
             PKG_CONFIG_PATH = lib.makeSearchPath "lib/pkgconfig" (
               map lib.getDev (with pkgs; [ pipewire glib dbus icu liblouis at-spi2-core ])
-            );
+            ) + ":${pkgs.nlohmann_json}/share/pkgconfig";
             LINDA_PULSE_LIB = "${pkgs.pulseaudio}/lib/libpulse.so.0";
             # The library the PipeWire sink loads, the same file the package's wrappers name, and the
             # recorder its tests listen with. The shell does not choose the sink: a run that wants
@@ -384,10 +366,7 @@
             LINDA_CLDR_ANNOTATIONS_DIR = "${pkgs.cldr-annotations}/share/unicode/cldr/common";
             LINDA_LIBLOUIS_VERSION = pkgs.liblouis.version;
 
-            # Where tests/linux/bench/run finds the bench once nix build
-            # .#linda-bench has built it. Stripped of its dependency on the
-            # package, so that entering the shell never builds the engine.
-            LINDA_BENCH_BIN = builtins.unsafeDiscardStringContext "${bench}/bin/linda-bench";
+            LINDA_BENCH_BIN = "${libraries.bench}/bin/linda-bench";
 
             # The Qt fixture sets QT_PLUGIN_PATH from it, so that a test needs no
             # rig env to give Qt its X platform plugin. PyQt6's own Qt.

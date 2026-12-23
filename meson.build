@@ -92,6 +92,7 @@ else
   add_languages('cpp', native: false, required: true)
   subdir('engine/pwsink')
   subdir('engine/mirror')
+  subdir('engine/bench')
   subdir('engine/keyd')
   cargo = find_program('cargo')
   subdir('engine')
@@ -575,6 +576,7 @@ mathcat.SetRulesDir(sys.argv[3])
   endif
   if prebuilt == ''
     build_env.set('LINDA_PWMON', pwmon.full_path())
+    build_env.set('LINDA_BENCH_BIN', bench.full_path())
   endif
   python_bin = fs.parent(python.full_path())
   build_env.prepend('PATH', [dev_bin_dir, python_bin])
