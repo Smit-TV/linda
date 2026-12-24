@@ -85,6 +85,7 @@ def playAudioCoordinates(x, y, screenWidth, screenHeight, screenMinPos, detectBr
 	Coordinates (x, y) are absolute, and can be negative.
 	"""
 
+	desktopX, desktopY = x, y
 	# make relative to (0,0) and positive
 	x = x - screenMinPos.x
 	y = y - screenMinPos.y
@@ -92,15 +93,19 @@ def playAudioCoordinates(x, y, screenWidth, screenHeight, screenMinPos, detectBr
 	minPitch = config.conf["mouse"]["audioCoordinates_minPitch"]
 	maxPitch = config.conf["mouse"]["audioCoordinates_maxPitch"]
 	curPitch = minPitch + ((maxPitch - minPitch) * ((screenHeight - y) / float(screenHeight)))
-	# Only the X server gives the screen's pixels: in a Wayland session every place sounds at full volume.
-	if detectBrightness and not _linuxDisplayServer.isWayland():
+	if detectBrightness:
 		startX = min(max(x - blurFactor, 0), screenWidth) + screenMinPos.x
 		startY = min(max(y - blurFactor, 0), screenHeight) + screenMinPos.y
 		width = min(blurFactor + 1, screenWidth)
 		height = min(blurFactor + 1, screenHeight)
-		grey = _linuxScreenBitmap.rgbPixelBrightness(
-			scrBmpObj.captureImage(startX, startY, width, height)[0][0]
-		)
+		# A Wayland session gives the pixel under the pointer alone, not an area round it, and none while
+		# Linda's GNOME Shell extension does not answer.
+		if _linuxDisplayServer.isWayland():
+			pixel = _linuxScreenBitmap.pointerPixel(desktopX, desktopY)
+		else:
+			pixel = scrBmpObj.captureImage(startX, startY, width, height)[0][0]
+	if detectBrightness and pixel is not None:
+		grey = _linuxScreenBitmap.rgbPixelBrightness(pixel)
 		brightness = grey / 255.0
 		minBrightness = config.conf["mouse"]["audioCoordinates_minVolume"]
 		maxBrightness = config.conf["mouse"]["audioCoordinates_maxVolume"]

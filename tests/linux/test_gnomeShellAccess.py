@@ -547,3 +547,62 @@ def test_mouseTrackingGetsTheMovesAndAgainEachTimeAccessEnded(desktop: Desktop, 
 		"heldAgain": True,
 		"stopped": False,
 	}
+
+
+def test_theColourUnderTheMouseIsHeardWithAccessAndForgottenWithoutIt(desktop: Desktop, tmp_path: Path):
+	done = harness.runChild(
+		tmp_path,
+		textwrap.dedent(
+			f"""
+			import time
+
+			from gi.repository import GLib
+			from linuxPlatform import inputHook, shellWindows
+			from linuxPlatform.keys import kernel, keydClient
+
+			def do(line):
+				return shellWindows._bus().call_sync(
+					"org.gnome.Shell", "/test", "org.linda.Test", "Do", GLib.Variant("(s)", (line,)), None, 0, 2000, None
+				).unpack()[0]
+
+			def until(condition, seconds=4.0):
+				deadline = time.monotonic() + seconds
+				while not condition() and time.monotonic() < deadline:
+					time.sleep(0.02)
+				return condition()
+
+			def reads():
+				import json
+
+				return json.loads(do("state"))["reads"]
+
+			features = keydClient.FEATURE_WAIT | keydClient.FEATURE_CONFIRM
+			source = kernel.KernelKeySource(*keydClient.connect({str(desktop.socket)!r}, 5.0, features))
+			source.start(lambda event: False, lambda: None)
+			inputHook._source = source
+			shellWindows.COLOUR_AGE_SECONDS = 30
+			watch = shellWindows.PointerWatch(lambda x, y: None, lambda: True)
+			watch.start()
+			result = {{"watching": until(lambda: watch.watching)}}
+			do("move 30 40")
+			until(lambda: reads() == 1)
+			do("color")
+			result["colour"] = until(lambda: shellWindows.colourAt(30, 40))
+			# One is being read as linda-keyd lets go: it is refused, and the one before it forgotten.
+			do("move 50 60")
+			until(lambda: reads() == 1)
+			source.stop()
+			time.sleep(0.3)
+			do("color")
+			result["forgotten"] = until(lambda: shellWindows.colourAt(30, 40) is None)
+			result["pending"] = shellWindows.colourAt(50, 60)
+			watch.stop()
+			"""
+		),
+		env={
+			"DBUS_SESSION_BUS_ADDRESS": desktop.sessionBus,
+			"DBUS_SYSTEM_BUS_ADDRESS": desktop.systemBus,
+		},
+	)
+	done.assertClean()
+	assert done.value == {"watching": True, "colour": [1, 2, 3], "forgotten": True, "pending": None}
