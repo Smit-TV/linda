@@ -15,7 +15,6 @@ the desktop, and the helper is given up the moment they are proved not to.
 """
 
 import collections
-import gettext
 import os
 import threading
 import time
@@ -24,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from logHandler import log
 
-from . import VIRTUAL_KEYBOARD, CaptureMode, KeySource, deliveryWatch, keydClient
+from . import VIRTUAL_KEYBOARD, CaptureMode, KeySource, deliveryWatch, keydClient, layoutSwitch
 from .route import FEATURES, RoutedKeySource
 from .waylandEnvironment import WaylandEnvironment
 
@@ -40,21 +39,9 @@ LOSSES_TOO_MANY = 3
 LOSS_SPAN = 120.0
 #: compositor() names whose session has a run dialog on Alt+F2 that starts a program by name.
 RUN_DIALOG_DESKTOPS = ("gnome", "kde")
-#: compositor() names whose session shows the layout switched to by itself.
-DESKTOPS_SHOWING_LAYOUT = ("gnome", "kde")
 #: Seconds a note on a keyboard waits before it is said: one scan's notes come together, a keyboard left
 #: alone perhaps just before one held, and only then is it known whether NVDA has any keys.
 DEVICE_SETTLE = 0.3
-
-
-def _layoutTitle(description: str) -> str:
-	"""A layout's description in NVDA's language, from the translations xkeyboard-config comes with."""
-	import languageHandler
-
-	translations = gettext.translation(
-		"xkeyboard-config", languages=[languageHandler.getLanguage()], fallback=True
-	)
-	return translations.gettext(description)
 
 
 class WaylandRoute(RoutedKeySource):
@@ -484,11 +471,8 @@ class WaylandRoute(RoutedKeySource):
 			self._later(notice)
 
 	def _onLayoutSwitched(self, description: str) -> None:
-		"""Say the layout switched to, as NVDA does on Windows, where the desktop shows nothing of it."""
-		from linuxPlatform import displayServer
-
-		if displayServer.compositor() not in DESKTOPS_SHOWING_LAYOUT:
-			self._later(_layoutTitle(description))
+		if not layoutSwitch.isShownByDesktop():
+			self._later(layoutSwitch.title(description))
 
 	# The keyboard.
 

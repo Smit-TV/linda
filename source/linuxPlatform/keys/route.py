@@ -34,7 +34,7 @@ from functools import partial
 
 from logHandler import log
 
-from . import VIRTUAL_KEYBOARD, CaptureMode, GestureKey, KeyEvent, KeySource, keydClient
+from . import VIRTUAL_KEYBOARD, CaptureMode, GestureKey, KeyEvent, KeySource, keydClient, layoutSwitch
 
 #: The routes the configuration names: the helper when it admits NVDA, and the X display otherwise; the
 #: X display alone.
@@ -123,6 +123,7 @@ class RoutedKeySource:
 		self._decidedUntil = 0.0
 		self._deliver: Callable[[KeyEvent], bool] | None = None
 		self._modeNow: Callable[[], CaptureMode | None] | None = None
+		self._layoutWatch: layoutSwitch.XLayoutWatch | None = None
 		#: Held while a key goes to NVDA, so that the two sources' threads give it one stream.
 		self._delivering = threading.Lock()
 		#: .source: the source whose key NVDA has on this thread, for what NVDA asks while it has it.
@@ -198,6 +199,16 @@ class RoutedKeySource:
 			self._x = source
 			self._replay(source)
 		log.info(f"{self._withoutKernel}: {why}")
+		self._startLayoutWatch()
+
+	def _startLayoutWatch(self) -> None:
+		watch = layoutSwitch.XLayoutWatch(self._say)
+		try:
+			watch.start()
+		except Exception:  # noqa: BLE001
+			log.debugWarning("Keyboard layouts switched to will not be said", exc_info=True)
+			return
+		self._layoutWatch = watch
 
 	def stop(self) -> None:
 		self._stopping = True
@@ -206,6 +217,9 @@ class RoutedKeySource:
 			# Asking the helper may take a few seconds, after which the thread lets go of what it got.
 			self._thread.join(1)
 			self._thread = None
+		if self._layoutWatch is not None:
+			self._layoutWatch.stop()
+			self._layoutWatch = None
 		with self._lock:
 			sources = [s for s in (self._kernel, self._x) if s is not None]
 			self._kernel = self._x = None
