@@ -443,7 +443,12 @@ class EditorText:
 					break
 				if offset < 0:
 					break
-				found = self.offsetOf(node, offset)
+				# During typing the live caret can already be past the text in this
+				# snapshot. Keep the last mapped parent instead of scanning unrelated
+				# paragraphs for a more precise position they cannot provide.
+				mapped = self.offsetOf(node, offset)
+				if mapped is not None:
+					found = mapped
 				node = self._embedded.get((node, offset))
 			if found is not None:
 				return found

@@ -335,6 +335,32 @@ result = True
 	assert done.value is True
 
 
+def test_editorCaretCanMoveBeyondTheSnapshotBeforeAnEditEvent(tmp_path: Path):
+	code = (
+		BATCH_EDITOR_CHILD
+		+ """
+texts.update({first: "one", second: "two"})
+offsets = {root: 1, first: -1, second: 2}
+client.caretOffset = Mock(side_effect=offsets.get)
+cache = chromium._ParagraphCache()
+original = chromium.EditorText(root, cache)
+assert original.caret() == 6
+
+# The live caret has advanced past the previous text. Only the parent still maps to
+# the snapshot. Other paragraphs have no more information about this edit.
+texts[second] = "longer"
+offsets[second] = 6
+client.caretOffset.reset_mock()
+assert original.caret() == original.offsetOf(root, 1)
+assert [c.args[0] for c in client.caretOffset.call_args_list] == [root, second]
+result = chromium.EditorText(root, cache).caret()
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == 10
+
+
 def test_editorParagraphsAfterLiteralTextInAQuotation(tmp_path: Path):
 	code = (
 		BATCH_EDITOR_CHILD
