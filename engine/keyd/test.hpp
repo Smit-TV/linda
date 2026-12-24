@@ -49,7 +49,8 @@ struct Fixture {
 	MockDevices devices;
 	Physical &kbd = devices.plug();
 	Virtual &virt = devices.virt;
-	Core core{devices};
+	Access access;
+	Core core{devices, &access};
 	Time now = Clock::now();
 	Fixture() { core.frontChanged(front(), now); }
 	void send(const Packet &p, ConnId id = 1) { core.received(id, p, now); }

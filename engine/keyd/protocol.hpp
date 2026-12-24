@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -351,6 +352,22 @@ using Duration = Clock::duration;
 //! also destroys the pointer. Neither device failure nor a slow pointer startup delays keyboard
 //! capture.
 //!
+//! # Confirming access
+//!
+//! GNOME Shell knows where windows and the pointer are, and may tell the screen
+//! reader but no other program. It cannot tell the reader from another caller
+//! on the session bus, so it gives each caller a random value and asks here
+//! whether that value came back over this connection. The client sends it as
+//! CONFIRM, and the helper keeps it only while capturing, for ACCESS_LIFETIME,
+//! until it is asked for once. CONFIRMED says it is held: the client waits for
+//! that, as the question comes by another way and could overtake the value.
+//!
+//! On the system bus, ACCESS_NAME has at ACCESS_PATH the method Confirmed(ay
+//! value) -> (b), and the signal Released, without details, each time capture
+//! ends. The answer to a question asked before a release always comes before
+//! its signal. A yes means that the client the helper is capturing for sent the
+//! value. The helper does not verify that this client is Linda.
+//!
 //! # Time bounds
 //!
 //! Every wait the helper makes has a bound, named here with the reasoning for its value. WELCOME
@@ -512,9 +529,12 @@ constexpr uint32_t FEATURE_VIRTUAL_SEEN = 8;
 constexpr uint32_t FEATURE_CONTROLLER = 16;
 /// POINTER_MOVE, POINTER_BUTTON and POINTED, available only with a dedicated pointer.
 constexpr uint32_t FEATURE_POINTER = 32;
+/// CONFIRM and CONFIRMED: another service can ask over the system bus whether
+/// the client confirmed a value.
+constexpr uint32_t FEATURE_CONFIRM = 64;
 /// Features this helper knows how to grant.
-constexpr uint32_t FEATURES_KNOWN =
-	FEATURE_WAIT | FEATURE_TYPING | FEATURE_LATE_PASS | FEATURE_VIRTUAL_SEEN | FEATURE_CONTROLLER | FEATURE_POINTER;
+constexpr uint32_t FEATURES_KNOWN = FEATURE_WAIT | FEATURE_TYPING | FEATURE_LATE_PASS | FEATURE_VIRTUAL_SEEN |
+									FEATURE_CONTROLLER | FEATURE_POINTER | FEATURE_CONFIRM;
 /// How many of the KEYs last sent the helper remembers, with [`FEATURE_LATE_PASS`], to judge a
 /// LATE_PASS by. A client names a press it has just been sent as the second, one still waiting
 /// for its verdict, and as the first a modifier the user is still holding; a thousand KEYs is some
@@ -542,6 +562,13 @@ constexpr uint32_t TYPED_BURST = 200;
 constexpr uint32_t POINTER_PER_SECOND = 100;
 constexpr uint32_t POINTER_BURST = 100;
 constexpr uint16_t POINTER_MAX = 65535;
+/// How long a confirmed value can be asked for: a bus round trip or two, never
+/// long enough to be kept.
+constexpr Duration ACCESS_LIFETIME = std::chrono::seconds(5);
+using AccessValue = std::array<uint8_t, 16>;
+constexpr auto ACCESS_NAME = "io.github.mudb0y.linda.keyd";
+constexpr auto ACCESS_PATH = "/io/github/mudb0y/linda/keyd";
+constexpr auto ACCESS_INTERFACE = "io.github.mudb0y.linda.keyd.Access";
 
 /// The press wants a verdict.
 constexpr uint8_t KEY_ASK = 0x01;
@@ -598,6 +625,8 @@ constexpr uint8_t POINTER_BUTTON = 0x0A;
 constexpr uint8_t POINTER_LEFT = 1;
 constexpr uint8_t POINTER_RIGHT = 2;
 constexpr uint8_t POINTER_MIDDLE = 3;
+/// `<BI16s`, with [`FEATURE_CONFIRM`]: tag, then the value the client confirms.
+constexpr uint8_t CONFIRM = 0x0B;
 
 // The helper's messages.
 /// `<BHIHHHH`: type, version, features granted, then in milliseconds VERDICT_TIMEOUT,
@@ -656,6 +685,10 @@ constexpr uint8_t POINTED_REFUSED_BUTTON = 3;
 constexpr uint8_t POINTED_REFUSED_FULL = 4;
 constexpr uint8_t POINTED_NOT_DOWN = 5;
 constexpr uint8_t POINTED_LOST = 6;
+/// `<BIB`, with [`FEATURE_CONFIRM`]: tag of the CONFIRM, then the outcome.
+constexpr uint8_t CONFIRMED = 0x8D;
+constexpr uint8_t CONFIRMED_HELD = 1;
+constexpr uint8_t CONFIRMED_REFUSED_STATE = 2;
 
 /// Why the helper let go of every keyboard.
 
@@ -759,6 +792,7 @@ struct Request {
 	uint32_t counter = 0, tag = 0;
 	uint16_t code = 0, x = 0, y = 0;
 	uint8_t value = 0, mode = 0, deadzone = 0, button = 0;
+	AccessValue access{};
 	std::string_view error;
 };
 using Bytes = std::span<const uint8_t>;
@@ -773,5 +807,6 @@ Packet deviceStatus(uint32_t device, DeviceStatus status, uint8_t detail = 0, st
 Packet locks(uint16_t leds);
 Packet echo(uint32_t counter);
 Packet pointed(uint32_t tag, uint8_t outcome);
+Packet confirmed(uint32_t tag, uint8_t outcome);
 Packet typed(uint32_t tag, uint64_t seq, uint8_t outcome);
 } // namespace keyd

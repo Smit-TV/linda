@@ -22,6 +22,8 @@ Without the service, Linda can read the screen on Wayland but can't receive your
 
 The service accepts one client at a time. By default, logind and polkit allow a program belonging to the active local user to request the keyboard. Where the service provides pointer support, the same permission lets the client request pointer movement, clicks and button locks. **Other programs running as that user can also request this access.** The helper refuses clients in Flatpak and Snap sandboxes. If Linda says another program holds the keyboard and you didn't start another screen reader, investigate before typing anything private.
 
+The service also has a name on the system bus, `io.github.mudb0y.linda.keyd`. There, any program can ask whether the client the keyboard is captured for confirmed a random value, and learns when capture ends. Nothing else about the client or your typing is available there. Linda's optional GNOME Shell extension uses it to answer only that client.
+
 You can [restrict access to a group](#restrict-access-to-a-group). This limits which users are eligible. It still allows programs belonging to those users.
 
 ## Install the keyboard service

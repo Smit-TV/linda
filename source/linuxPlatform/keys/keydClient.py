@@ -15,9 +15,19 @@ PROTOCOL_VERSION = 1
 #: The largest message either side sends.
 MAX_MESSAGE = 256
 
-HELLO, START, STOP, VERDICT, HEARTBEAT, TYPE, LATE_PASS, SET_CONTROLLER, POINTER_MOVE, POINTER_BUTTON = range(
-	0x01, 0x0B
-)
+(
+	HELLO,
+	START,
+	STOP,
+	VERDICT,
+	HEARTBEAT,
+	TYPE,
+	LATE_PASS,
+	SET_CONTROLLER,
+	POINTER_MOVE,
+	POINTER_BUTTON,
+	CONFIRM,
+) = range(0x01, 0x0C)
 (
 	WELCOME,
 	GOODBYE,
@@ -31,7 +41,8 @@ HELLO, START, STOP, VERDICT, HEARTBEAT, TYPE, LATE_PASS, SET_CONTROLLER, POINTER
 	VIRTUAL,
 	CONTROLLER_INPUT,
 	POINTED,
-) = range(0x81, 0x8D)
+	CONFIRMED,
+) = range(0x81, 0x8E)
 
 _HELLO = struct.Struct("<BHI")
 _VERDICT = struct.Struct("<BQB")
@@ -52,6 +63,8 @@ _CONTROLLER_INPUT = struct.Struct("<BB")
 _POINTER_MOVE = struct.Struct("<BIHH")
 _POINTER_BUTTON = struct.Struct("<BIBB")
 _POINTED = struct.Struct("<BIB")
+_CONFIRM = struct.Struct("<BI16s")
+_CONFIRMED = struct.Struct("<BIB")
 
 KEY_RELEASE, KEY_PRESS, KEY_REPEAT = 0, 1, 2
 #: HELLO's and WELCOME's features: TYPE and TYPED; VERDICT may hold a press for longer, up to
@@ -60,6 +73,9 @@ KEY_RELEASE, KEY_PRESS, KEY_REPEAT = 0, 1, 2
 #: require the corresponding grant from WELCOME.
 FEATURE_TYPING, FEATURE_WAIT, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN, FEATURE_CONTROLLER = 1, 2, 4, 8, 16
 FEATURE_POINTER = 32
+#: CONFIRM and CONFIRMED: another service can ask the helper on the system bus whether this client
+#: confirmed a value.
+FEATURE_CONFIRM = 64
 CONTROLLER_OFF, CONTROLLER_BUTTONS, CONTROLLER_BUTTONS_AND_STICKS = 0, 1, 2
 CONTROLLER_KIND_BUTTON, CONTROLLER_KIND_AXIS = 1, 2
 #: The value of VERDICT that holds a press longer, with FEATURE_WAIT.
@@ -102,6 +118,11 @@ POINTER_LEFT, POINTER_RIGHT, POINTER_MIDDLE = 1, 2, 3
 	POINTED_NOT_DOWN,
 	POINTED_LOST,
 ) = range(1, 7)
+
+#: CONFIRMED's outcomes.
+CONFIRMED_HELD, CONFIRMED_REFUSED_STATE = 1, 2
+#: The bytes of a value CONFIRM takes.
+CONFIRM_BYTES = 16
 
 #: RELEASED's reasons.
 RELEASED_STOPPED, RELEASED_EMERGENCY, RELEASED_BACKGROUND, RELEASED_VIRTUAL, RELEASED_SESSION_UNKNOWN = range(
@@ -256,6 +277,12 @@ class Pointed:
 	outcome: int
 
 
+@dataclass(frozen=True)
+class Confirmed:
+	tag: int
+	outcome: int
+
+
 Message = (
 	Welcome
 	| Goodbye
@@ -269,6 +296,7 @@ Message = (
 	| Virtual
 	| ControllerInput
 	| Pointed
+	| Confirmed
 )
 
 
@@ -339,6 +367,9 @@ def decode(data: bytes) -> Message | None:
 	if kind == POINTED:
 		_kind, tag, outcome = _fixed(_POINTED, data, "POINTED")
 		return Pointed(tag, outcome)
+	if kind == CONFIRMED:
+		_kind, tag, outcome = _fixed(_CONFIRMED, data, "CONFIRMED")
+		return Confirmed(tag, outcome)
 	return None
 
 
@@ -400,6 +431,13 @@ def pointerButton(tag: int, button: int, down: bool) -> bytes:
 	:param button: POINTER_LEFT, POINTER_RIGHT or POINTER_MIDDLE.
 	"""
 	return _POINTER_BUTTON.pack(POINTER_BUTTON, tag & 0xFFFFFFFF, button, int(down))
+
+
+def confirm(tag: int, value: bytes) -> bytes:
+	"""CONFIRM, once WELCOME has granted FEATURE_CONFIRM: value is one this program was given."""
+	if len(value) != CONFIRM_BYTES:
+		raise ValueError(f"a value to confirm is {CONFIRM_BYTES} bytes")
+	return _CONFIRM.pack(CONFIRM, tag & 0xFFFFFFFF, value)
 
 
 def connect(path: str, timeout: float, features: int = FEATURE_WAIT) -> tuple[socket.socket, Welcome]:

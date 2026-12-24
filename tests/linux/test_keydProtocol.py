@@ -41,6 +41,7 @@ SHARED_NAMES = (
 	"SET_CONTROLLER",
 	"POINTER_MOVE",
 	"POINTER_BUTTON",
+	"CONFIRM",
 	"WELCOME",
 	"GOODBYE",
 	"KEY",
@@ -53,12 +54,14 @@ SHARED_NAMES = (
 	"VIRTUAL",
 	"CONTROLLER_INPUT",
 	"POINTED",
+	"CONFIRMED",
 	"FEATURE_TYPING",
 	"FEATURE_WAIT",
 	"FEATURE_LATE_PASS",
 	"FEATURE_VIRTUAL_SEEN",
 	"FEATURE_CONTROLLER",
 	"FEATURE_POINTER",
+	"FEATURE_CONFIRM",
 	"CONTROLLER_OFF",
 	"CONTROLLER_BUTTONS",
 	"CONTROLLER_BUTTONS_AND_STICKS",
@@ -96,6 +99,8 @@ SHARED_NAMES = (
 	"POINTED_REFUSED_FULL",
 	"POINTED_NOT_DOWN",
 	"POINTED_LOST",
+	"CONFIRMED_HELD",
+	"CONFIRMED_REFUSED_STATE",
 )
 
 
@@ -169,6 +174,8 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		"VIRTUAL": client._VIRTUAL,
 		"CONTROLLER_INPUT": client._CONTROLLER_INPUT,
 		"POINTED": client._POINTED,
+		"CONFIRM": client._CONFIRM,
+		"CONFIRMED": client._CONFIRMED,
 	}
 	assert set(layouts) == set(structs) | {"START", "STOP"}, layouts
 	for name, layout in structs.items():
@@ -187,6 +194,7 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		7,
 		6,
 	)
+	assert (struct.calcsize(layouts["CONFIRM"]), struct.calcsize(layouts["CONFIRMED"])) == (21, 6)
 	built = {
 		"HELLO": client.hello(),
 		"START": client.start(),
@@ -198,6 +206,7 @@ def test_everyMessageHasItsDocumentedLayout(client: types.ModuleType):
 		"SET_CONTROLLER": client.setController(client.CONTROLLER_BUTTONS, 25),
 		"POINTER_MOVE": client.pointerMove(1, 2, 3),
 		"POINTER_BUTTON": client.pointerButton(1, client.POINTER_LEFT, True),
+		"CONFIRM": client.confirm(1, bytes(16)),
 	}
 	for name, message in built.items():
 		assert len(message) == struct.calcsize(layouts[name]), name
@@ -228,7 +237,7 @@ def test_bothClientsNumberThingsAsTheHelperDoes(client: types.ModuleType, guest:
 	pointed = {name: value for name, value in helper.items() if name.startswith("POINTED_")}
 	assert set(client.POINTED_NAMES) == set(pointed.values())
 	# The helper grants FEATURE_WAIT, FEATURE_TYPING, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN,
-	# FEATURE_CONTROLLER and FEATURE_POINTER.
+	# FEATURE_CONTROLLER, FEATURE_POINTER and FEATURE_CONFIRM.
 	known = re.search(r"^constexpr uint32_t FEATURES_KNOWN =([^;]+);$", PROTOCOL.read_text(), re.MULTILINE)
 	assert known is not None
 	assert set(re.findall(r"FEATURE_\w+", known.group(1))) == {
@@ -238,6 +247,7 @@ def test_bothClientsNumberThingsAsTheHelperDoes(client: types.ModuleType, guest:
 		"FEATURE_VIRTUAL_SEEN",
 		"FEATURE_CONTROLLER",
 		"FEATURE_POINTER",
+		"FEATURE_CONFIRM",
 	}
 
 
@@ -267,7 +277,7 @@ def test_typedKeysAndControllerMessagesMatchTheWireFormat(client: types.ModuleTy
 		with pytest.raises(client.Malformed):
 			client.decode(broken)
 	# A type of a later feature is still ignored.
-	assert client.decode(bytes([0x8D, 1])) is None
+	assert client.decode(bytes([0x8E, 1])) is None
 	key = struct.pack("<BQIHBB", 0x83, 1, 0xFFFFFFFF, 30, 1, 0x05)
 	assert guest.decode(key)["typed"] and guest.decode(key)["ask"]
 
@@ -286,6 +296,17 @@ def test_thePointersMessagesAreBuiltAndRead(client: types.ModuleType, guest: typ
 	for broken in (answer[:-1], answer + b"\0"):
 		with pytest.raises(client.Malformed):
 			client.decode(broken)
+
+
+def test_aValueIsConfirmedAsItWasGiven(client: types.ModuleType):
+	value = bytes(range(16))
+	assert client.confirm(7, value) == bytes([0x0B, 7, 0, 0, 0]) + value
+	assert client.decode(bytes([0x8D, 7, 0, 0, 0, 1])) == client.Confirmed(
+		tag=7, outcome=client.CONFIRMED_HELD
+	)
+	for broken in (value[:-1], value + b"\0"):
+		with pytest.raises(ValueError):
+			client.confirm(7, broken)
 
 
 class _Helper:

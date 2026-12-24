@@ -640,6 +640,7 @@ def test_keydServiceInstallsTheHelpersUnitUserAndAction(tmp_path: Path):
 		f"{PREFIX}/lib/sysusers.d/linda-keyd.conf",
 		f"{PREFIX}/lib/modules-load.d/linda-keyd.conf",
 		f"{PREFIX}/share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy",
+		f"{PREFIX}/share/dbus-1/system.d/io.github.mudb0y.linda.keyd.conf",
 		f"{PREFIX}/share/selinux/packages/linda-keyd.cil",
 	}
 	found = {"/" + str(p.relative_to(destDir)) for p in destDir.rglob("*") if p.is_file()}

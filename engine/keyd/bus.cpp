@@ -1,6 +1,7 @@
 #include "session.hpp"
 #include <dbus/dbus.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdexcept>
 
 namespace keyd {
@@ -261,6 +262,81 @@ class SystemBus final : public Login {
 	}
 };
 
+class AccessBus {
+	Connection bus;
+	Access &access;
+
+	void send(Message m) { check(m && dbus_connection_send(bus.get(), m.get(), nullptr)); }
+	void answer(DBusMessage *asked) {
+		if (dbus_message_get_type(asked) != DBUS_MESSAGE_TYPE_METHOD_CALL ||
+			dbus_message_get_no_reply(asked)) {
+			return;
+		}
+		auto refuse = [&](const char *name, const char *text) {
+			send(Message(dbus_message_new_error(asked, name, text), dbus_message_unref));
+		};
+		if (!dbus_message_is_method_call(asked, ACCESS_INTERFACE, "Confirmed") ||
+			!dbus_message_has_path(asked, ACCESS_PATH)) {
+			return refuse(DBUS_ERROR_UNKNOWN_METHOD, "only Confirmed is answered here");
+		}
+		const uint8_t *bytes = nullptr;
+		int size = 0;
+		AccessValue value;
+		if (!dbus_message_has_signature(asked, "ay") ||
+			!dbus_message_get_args(asked, nullptr, DBUS_TYPE_ARRAY, DBUS_TYPE_BYTE, &bytes, &size,
+								   DBUS_TYPE_INVALID) ||
+			size != int(value.size())) {
+			return refuse(DBUS_ERROR_INVALID_ARGS, "a value is 16 bytes");
+		}
+		std::copy_n(bytes, value.size(), value.begin());
+		Message reply(dbus_message_new_method_return(asked), dbus_message_unref);
+		check(bool(reply));
+		Writer(reply).add(DBUS_TYPE_BOOLEAN, dbus_bool_t(access.take(value, Clock::now())));
+		send(std::move(reply));
+	}
+
+  public:
+	explicit AccessBus(Access &access) : access(access) {
+		Error error;
+		bus.reset(dbus_bus_get_private(DBUS_BUS_SYSTEM, &error.value));
+		if (!bus) {
+			throw BusError("cannot connect to the system bus");
+		}
+		dbus_connection_set_exit_on_disconnect(bus.get(), false);
+		if (dbus_bus_request_name(bus.get(), ACCESS_NAME, DBUS_NAME_FLAG_DO_NOT_QUEUE, &error.value) !=
+			DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER) {
+			throw BusError("cannot own the name on the system bus");
+		}
+	}
+	void serve() {
+		int fd = -1;
+		check(dbus_connection_get_unix_fd(bus.get(), &fd));
+		for (;;) {
+			// A value withdrawn after this is no longer given out below, and its
+			// Released follows any yes said before it.
+			if (access.takeEnded()) {
+				send(Message(dbus_message_new_signal(ACCESS_PATH, ACCESS_INTERFACE, "Released"),
+							 dbus_message_unref));
+			}
+			while (auto raw = dbus_connection_pop_message(bus.get())) {
+				Message asked(raw, dbus_message_unref);
+				answer(raw);
+			}
+			dbus_connection_flush(bus.get());
+			// Writing may have read more questions, which the descriptor no longer
+			// announces.
+			bool more = dbus_connection_get_dispatch_status(bus.get()) == DBUS_DISPATCH_DATA_REMAINS;
+			pollfd fds[]{{fd, POLLIN, 0}, {access.fd(), POLLIN, 0}};
+			if (poll(fds, 2, more ? 0 : -1) < 0 && errno != EINTR) {
+				throw BusError("poll failed");
+			}
+			if (fds[0].revents && !dbus_connection_read_write(bus.get(), 0)) {
+				throw BusError("system bus disconnected");
+			}
+		}
+	}
+};
+
 std::optional<std::string> procFile(uint32_t pid, std::string_view name) {
 	auto path = "/proc/" + std::to_string(pid) + "/" + std::string(name);
 	Fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC));
@@ -293,6 +369,24 @@ Admission admitProcess(Peer peer, const Process &process) {
 		return admit(bus, peer, process, boundedRead(procFile));
 	} catch (const BusError &) {
 		return Refusal{Goodbye::NoAnswer, "could not ask logind or polkit"};
+	}
+}
+void serveAccess(Access &access) {
+	pthread_setname_np(pthread_self(), "access");
+	bool told = false;
+	for (;;) {
+		try {
+			AccessBus bus(access);
+			told = false;
+			bus.serve();
+		} catch (const BusError &) {
+			// Leaving the bus withdraws everything others were told. The keyboard
+			// needs none of this.
+			if (!std::exchange(told, true)) {
+				log("cannot confirm access on the system bus");
+			}
+			std::this_thread::sleep_for(DBUS_RETRY);
+		}
 	}
 }
 void watchFront(Notices &notices) {

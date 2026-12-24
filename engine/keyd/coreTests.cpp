@@ -882,8 +882,90 @@ void controller() {
 		}
 	}
 }
+void access() {
+	AccessValue value, other;
+	value.fill(7);
+	other.fill(8);
+	auto confirm = [](const AccessValue &v) {
+		Packet p{CONFIRM, 5, 0, 0, 0};
+		p.insert(p.end(), v.begin(), v.end());
+		return p;
+	};
+	auto held = confirmed(5, CONFIRMED_HELD), refused = confirmed(5, CONFIRMED_REFUSED_STATE);
+	{
+		// Neither without the feature nor from a helper that cannot be asked.
+		Fixture t;
+		t.capture();
+		t.send(confirm(value));
+		t.step(0s);
+		t.expectBye(Goodbye::Malformed);
+	}
+	{
+		MockDevices devices;
+		Core core(devices);
+		auto now = Clock::now();
+		core.frontChanged(front(), now);
+		core.connected(1, PEER, now);
+		core.received(1, hello(FEATURE_CONFIRM), now);
+		core.takeOutput();
+		core.admitted(1, "2", now);
+		check(core.takeOutput().front().packet == welcome(0));
+	}
+	Fixture t;
+	auto &access = t.access;
+	auto &core = t.core;
+	auto say = [&](const Packet &p) { core.received(1, p, t.now); };
+	auto sent = [&](const Packet &p) {
+		return std::ranges::any_of(core.takeOutput(), [&](auto &o) { return o.packet == p; });
+	};
+	core.connected(1, PEER, t.now);
+	say(hello(FEATURE_CONFIRM));
+	core.takeOutput();
+	core.admitted(1, "2", t.now);
+	check(sent(welcome(FEATURE_CONFIRM)));
+	// Being admitted is not enough: only the capturing client's word counts.
+	say(confirm(value));
+	check(sent(refused) && !access.take(value, t.now));
+	auto start = [&] {
+		say({START});
+		t.now += VIRTUAL_SETTLE;
+		core.tick(t.now);
+		check(t.kbd.grabbed);
+		core.takeOutput();
+	};
+	start();
+	say(confirm(value));
+	check(sent(held));
+	// A wrong guess spoils nothing, and a value counts once.
+	check(!access.take(other, t.now) && access.take(value, t.now) && !access.take(value, t.now));
+	say(confirm(value));
+	check(!access.take(value, t.now + ACCESS_LIFETIME));
+	say(confirm(value));
+	say(confirm(other));
+	check(!access.take(value, t.now) && access.take(other, t.now));
+	// Every way capture ends takes a value back and is told.
+	check(!access.takeEnded());
+	auto ends = [&](auto end) {
+		say(confirm(value));
+		check(sent(held));
+		end();
+		check(!t.kbd.grabbed && access.takeEnded() && !access.takeEnded() && !access.take(value, t.now));
+	};
+	ends([&] { say({STOP}); });
+	start();
+	ends([&] { core.frontChanged(front("3", 1001, 3), t.now); });
+	core.frontChanged(front(), t.now);
+	core.tick(t.now);
+	start();
+	ends([&] { core.sleeping(true, t.now); });
+	core.sleeping(false, t.now);
+	core.tick(t.now);
+	start();
+	ends([&] { core.disconnected(1, t.now); });
+}
 } // namespace
 void coreTests() {
+	access();
 	admission();
 	captureLifetime();
 	discovery();

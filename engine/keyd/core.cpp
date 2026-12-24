@@ -192,6 +192,9 @@ void Core::admitted(ConnId conn, Admission result, Time now) {
 				client->features &= ~FEATURE_POINTER;
 			}
 		}
+		if (!access) {
+			client->features &= ~FEATURE_CONFIRM;
+		}
 		callers.erase(it);
 		nextSeq = 1;
 		told.clear();
@@ -485,6 +488,12 @@ void Core::clientSaid(Request req, Time now) {
 	case POINTER_MOVE:
 	case POINTER_BUTTON:
 		sendClient(pointed(req.tag, point(req, now)));
+		break;
+	case CONFIRM:
+		if (capturing) {
+			access->confirm(req.access, now);
+		}
+		sendClient(confirmed(req.tag, capturing ? CONFIRMED_HELD : CONFIRMED_REFUSED_STATE));
 		break;
 	case SET_CONTROLLER:
 		client->controllerMode = req.mode;
@@ -1504,6 +1513,9 @@ void Core::letGo(std::optional<Released> why, bool dropUndecided, Time now) {
 	known.clear();
 	openFailed.clear();
 	capturing = false;
+	if (access) {
+		access->withdraw();
+	}
 	syncWatch(now);
 	unanswered.reset();
 	constexpr const char *names[] = {"the client went", "Stopped",		   "Emergency",

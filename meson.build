@@ -189,6 +189,9 @@ if get_option('keyd_service')
   install_data('linux/keyd/io.github.mudb0y.linda.keyd.policy',
     install_dir: get_option('datadir') / 'polkit-1' / 'actions',
   )
+  install_data('linux/keyd/io.github.mudb0y.linda.keyd.conf',
+    install_dir: get_option('datadir') / 'dbus-1' / 'system.d',
+  )
   install_data('linux/keyd/linda-keyd.cil',
     install_dir: get_option('datadir') / 'selinux' / 'packages',
   )
@@ -577,6 +580,7 @@ mathcat.SetRulesDir(sys.argv[3])
   if prebuilt == ''
     build_env.set('LINDA_PWMON', pwmon.full_path())
     build_env.set('LINDA_BENCH_BIN', bench.full_path())
+    build_env.set('LINDA_KEYD_ACCESS_PEER', keyd_access_peer.full_path())
   endif
   python_bin = fs.parent(python.full_path())
   build_env.prepend('PATH', [dev_bin_dir, python_bin])

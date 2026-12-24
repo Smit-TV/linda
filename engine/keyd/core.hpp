@@ -1,4 +1,5 @@
 #pragma once
+#include "access.hpp"
 #include "device.hpp"
 #include <bitset>
 #include <deque>
@@ -42,7 +43,7 @@ struct Source {
 // Authentication, logind and watchdog work never run on this thread.
 class Core {
   public:
-	explicit Core(Devices &devices) : devices(devices) {}
+	explicit Core(Devices &devices, Access *access = nullptr) : devices(devices), access(access) {}
 	std::vector<Output> takeOutput() { return std::exchange(out, {}); }
 	bool holding() const;
 	std::optional<Time> oldestUndecided() const;
@@ -153,6 +154,7 @@ class Core {
 	};
 	using DeviceKey = std::pair<uint32_t, uint16_t>;
 	Devices &devices;
+	Access *access;
 	std::unique_ptr<VirtualKeyboard> virt;
 	std::optional<Settling> settling;
 	std::map<uint32_t, Kbd> keyboards;

@@ -104,6 +104,13 @@ Request decode(Bytes data, uint32_t features) {
 		r.button = data[5];
 		r.value = data[6];
 		return r;
+	case CONFIRM:
+		if (!(features & FEATURE_CONFIRM) || data.size() != 5 + r.access.size()) {
+			break;
+		}
+		r.tag = get<uint32_t>(data, 1);
+		std::copy_n(data.begin() + 5, r.access.size(), r.access.begin());
+		return r;
 	case SET_CONTROLLER:
 		if (!(features & FEATURE_CONTROLLER) || data.size() != 3 || data[1] > CONTROLLER_BUTTONS_AND_STICKS ||
 			data[2] > 95) {
@@ -146,6 +153,9 @@ Packet echo(uint32_t counter) {
 }
 Packet pointed(uint32_t tag, uint8_t outcome) {
 	return message(POINTED, tag, outcome);
+}
+Packet confirmed(uint32_t tag, uint8_t outcome) {
+	return message(CONFIRMED, tag, outcome);
 }
 Packet typed(uint32_t tag, uint64_t seq, uint8_t outcome) {
 	return message(TYPED, tag, seq, outcome);

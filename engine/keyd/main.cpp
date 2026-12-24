@@ -35,15 +35,17 @@ int main(int argc, char **argv) {
 		log("cannot open /dev/uinput");
 	}
 	Notices notices;
+	Access access;
 	Progress progress;
 	Admitter admission(notices, admitProcess);
 	auto watchdog = startWatchdog(progress, devices.guard, [] { _exit(70); });
-	Server server(devices, std::move(fd), notices, admission, progress, Notifier::fromEnv());
+	Server server(devices, std::move(fd), notices, admission, progress, Notifier::fromEnv(), &access);
 	// These watchers live until the process exits, as do the notice queue
 	// and all device owners. No watcher runs on an input or watchdog thread.
 	std::thread(watchFront, std::ref(notices)).detach();
 	std::thread(watchSleep, std::ref(notices)).detach();
 	std::thread(watchConsole, std::ref(notices)).detach();
+	std::thread(serveAccess, std::ref(access)).detach();
 	log("listening on /run/linda-keyd/socket");
 	server.run();
 	_exit(0);

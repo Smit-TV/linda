@@ -80,8 +80,10 @@ class Server {
 	void carryOut(Time now);
 
   public:
-	Server(Devices &d, Fd fd, Notices &n, Admitter &a, Progress &p, Notifier notify = {})
-		: core(d), socket(std::move(fd)), notices(n), admit(a), progress(p), notifier(std::move(notify)) {}
+	Server(Devices &d, Fd fd, Notices &n, Admitter &a, Progress &p, Notifier notify = {},
+		   Access *access = nullptr)
+		: core(d, access), socket(std::move(fd)), notices(n), admit(a), progress(p),
+		  notifier(std::move(notify)) {}
 	void stop();
 	void run();
 	void turn();
