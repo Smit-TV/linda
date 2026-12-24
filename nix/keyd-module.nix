@@ -1,7 +1,7 @@
 # The NixOS module that runs linda-keyd, the helper that takes keys in the kernel for Linda, as the
 # flake exports it in nixosModules.linda-keyd. Everything comes from what the Meson build installs
 # with keyd_service, as a distribution's package would have it: the unit, which also gives the
-# helper /dev/uinput, and the polkit action. Only the user, which NixOS makes from its own options
+# helper /dev/uinput, the polkit action and the system bus policy. Only the user, which NixOS makes from its own options
 # rather than from sysusers.d, and the module load of uinput, which NixOS takes from
 # boot.kernelModules rather than from a package, are said here again.
 {
@@ -18,7 +18,7 @@ in
     enable = lib.mkEnableOption "linda-keyd, which lets Linda take keys in the kernel, before any program has them, while Linda runs in the session in front";
     package = lib.mkOption {
       type = lib.types.package;
-      description = "Linda's libraries package, built with the key capture service (keyd_service), whose unit and polkit action are installed.";
+      description = "Linda's libraries package, built with the key capture service (keyd_service), whose unit, polkit action and system bus policy are installed.";
     };
     allowedGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -39,6 +39,8 @@ in
     # The polkit action, which polkit reads from the system profile's share/polkit-1.
     environment.systemPackages = [ cfg.package ];
     security.polkit.enable = true;
+    # The system bus policy, which lets the helper have its name there.
+    services.dbus.packages = [ cfg.package ];
     # Only a refusal: a member is left to the action's own defaults, which allow the session in front
     # alone.
     security.polkit.extraConfig = lib.mkIf (cfg.allowedGroup != null) ''

@@ -57,6 +57,11 @@ contents:
     expand: true
     file_info:
       mode: 0644
+  - src: ${LINDA_KEYD_ROOT}/usr/share/dbus-1/system.d/io.github.mudb0y.linda.keyd.conf
+    dst: /usr/share/dbus-1/system.d/io.github.mudb0y.linda.keyd.conf
+    expand: true
+    file_info:
+      mode: 0644
   - src: ${LINDA_KEYD_ROOT}/usr/share/selinux/packages/linda-keyd.cil
     dst: /usr/share/selinux/packages/linda-keyd.cil
     expand: true

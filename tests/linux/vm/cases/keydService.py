@@ -96,6 +96,25 @@ def run(ground: "Ground") -> None:
 		assert "console" in threads, threads
 		assert not [line for _t, line in ground.helperLog() if "the console in front" in line]
 
+	with ground.subtest("its name on the system bus, which it alone may have and anyone may ask"):
+		name, path = "io.github.mudb0y.linda.keyd", "/io/github/mudb0y/linda/keyd"
+		ground.waitFor(
+			lambda: ground.machine.execute(f"busctl --system status {name}")[0] == 0, "the name on the bus"
+		)
+		owner = dict(
+			line.split("=", 1)
+			for line in ground.shell(f"busctl --system status {name}").splitlines()
+			if "=" in line
+		)
+		assert owner["PID"] == str(pid), owner
+		guess = "ay 16 " + " ".join(["7"] * 16)
+		asked = f"busctl --system call {name} {path} {name}.Access Confirmed {guess}"
+		assert ground.shell(f"su bob -s /bin/sh -c '{asked}'").strip() == "b false"
+		# Refused by the policy: a name only taken would answer 3 (4 is DBUS_NAME_FLAG_DO_NOT_QUEUE).
+		request = f"busctl --system call org.freedesktop.DBus / org.freedesktop.DBus RequestName su {name} 4"
+		status, output = ground.machine.execute(f"su bob -s /bin/sh -c '{request}' 2>&1")
+		assert status != 0 and ("Access denied" in output or "not allowed" in output), output
+
 	with ground.subtest("the helper refuses to run as root"):
 		program = ground.shell(
 			f"systemctl show -P ExecStart {UNIT} | grep -o 'path=[^ ;]*' | cut -d= -f2"

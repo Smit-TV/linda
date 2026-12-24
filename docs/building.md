@@ -145,7 +145,7 @@ meson test -C build-native --suite portable --suite packaging --print-errorlogs
 meson install -C build-native --no-rebuild --destdir "$PWD/build-native/stage"
 ```
 
-Check the launcher in `usr/bin`, the Python tree and data in `usr/share/linda`, the native libraries under the configured library directory, and the helper under `usr/libexec/linda`. The install also includes a desktop entry, metainfo, manual pages and the licence. Use `-Dkeyd_service=true` to include the systemd unit, system user, uinput configuration, polkit action and SELinux policy for the keyboard service.
+Check the launcher in `usr/bin`, the Python tree and data in `usr/share/linda`, the native libraries under the configured library directory, and the helper under `usr/libexec/linda`. The install also includes a desktop entry, metainfo, manual pages and the licence. Use `-Dkeyd_service=true` to include the systemd unit, system user, uinput configuration, polkit action, system bus policy and SELinux policy for the keyboard service.
 
 ### Build options
 

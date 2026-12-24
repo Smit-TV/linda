@@ -87,7 +87,7 @@ Before removing the helper, make sure you can still use your desktop. On Wayland
 
 Use this route if there is no package for your system. You need Git, Meson 1.4 or newer, Ninja, Python 3, pkg-config, a C++20 compiler, Linux input headers and the development files for D-Bus and libevdev. Look for `libdbus-1-dev` and `libevdev-dev` on Debian or Ubuntu, `dbus-devel` and `libevdev-devel` on Fedora, or `dbus` and `libevdev` on Arch.
 
-Build just the keyboard helper with its system service files. Use `/usr` so polkit can find the action. Compile and test as yourself, then install the built files as root.
+Build just the keyboard helper with its system service files. Use `/usr` so polkit can find the action and the system bus its policy. Compile and test as yourself, then install the built files as root.
 
 ```sh
 git clone https://github.com/getlinda/linda
@@ -109,19 +109,20 @@ On systems with enforcing SELinux, also install the policy module and restore th
 
 ```sh
 sudo semodule -i /usr/share/selinux/packages/linda-keyd.cil
-sudo restorecon -v /usr/share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy /usr/lib/systemd/system/linda-keyd.service
+sudo restorecon -v /usr/share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy /usr/share/dbus-1/system.d/io.github.mudb0y.linda.keyd.conf /usr/lib/systemd/system/linda-keyd.service
 ```
 
-Reload polkit and systemd, then enable and [check the service](#check-the-service).
+Reload polkit, the system bus and systemd, then enable and [check the service](#check-the-service).
 
 ```sh
 sudo systemctl try-restart polkit
+sudo systemctl reload dbus
 sudo systemctl daemon-reload
 sudo systemctl enable --now linda-keyd
 systemctl is-active linda-keyd
 ```
 
-For later updates, run `git pull --ff-only` in the checkout and repeat the compile and test commands. Make sure another screen reader is available before stopping the old helper with `sudo systemctl stop linda-keyd`. Repeat the install command to replace both the binary and the service unit. Run `sudo systemctl daemon-reload`, then `sudo systemctl start linda-keyd` and [check the service](#check-the-service).
+For later updates, run `git pull --ff-only` in the checkout and repeat the compile and test commands. Make sure another screen reader is available before stopping the old helper with `sudo systemctl stop linda-keyd`. Repeat the install command to replace both the binary and the service unit. Run `sudo systemctl reload dbus` and `sudo systemctl daemon-reload`, then `sudo systemctl start linda-keyd` and [check the service](#check-the-service).
 
 ## Restrict access to a group
 

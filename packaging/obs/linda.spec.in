@@ -180,6 +180,7 @@ test -s %{buildroot}%{_datadir}/doc/linda/en/userGuide.html
 %{_sysusersdir}/linda-keyd.conf
 %{_modulesloaddir}/linda-keyd.conf
 %{_datadir}/polkit-1/actions/io.github.mudb0y.linda.keyd.policy
+%{_datadir}/dbus-1/system.d/io.github.mudb0y.linda.keyd.conf
 %{_datadir}/selinux/packages/linda-keyd.cil
 
 %changelog

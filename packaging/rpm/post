@@ -12,6 +12,8 @@ fi
 if [ -d /run/systemd/system ]; then
 	# polkit reads action files as the package unpacks, before systemd-sysusers makes linda-keyd.
 	systemctl try-restart polkit.service >/dev/null 2>&1 || :
+	# The system bus read the policy then too, and leaves out a user it does not know.
+	systemctl reload dbus.service >/dev/null 2>&1 || :
 fi
 
 if [ "$1" -eq 1 ]; then

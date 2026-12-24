@@ -326,6 +326,8 @@ def test_debianStartsItOnInstallAndStopsItOnRemoval(packages: dict[str, Package]
 	scripts = packages["deb"].scripts
 	assert "systemd-sysusers" in scripts["postinst"] and "linda-keyd.conf" in scripts["postinst"]
 	assert "systemctl try-restart polkit.service" in scripts["postinst"]
+	order = ("systemd-sysusers", "systemctl reload dbus.service", 'deb-systemd-invoke "$action"')
+	assert [*order] == sorted(order, key=scripts["postinst"].index)
 	assert "deb-systemd-helper enable linda-keyd.service" in scripts["postinst"]
 	assert "action=start" in scripts["postinst"] and 'deb-systemd-invoke "$action"' in scripts["postinst"]
 	assert "deb-systemd-invoke stop linda-keyd.service" in scripts["prerm"]
@@ -336,6 +338,9 @@ def test_fedoraPresetsItOnInstallAndStopsItOnRemoval(packages: dict[str, Package
 	assert "systemd-sysusers linda-keyd.conf" in scripts["postin"]
 	assert "semodule -i /usr/share/selinux/packages/linda-keyd.cil" in scripts["postin"]
 	assert "systemctl try-restart polkit.service" in scripts["postin"]
+	assert scripts["postin"].index("systemd-sysusers") < scripts["postin"].index(
+		"systemctl reload dbus.service"
+	)
 	assert "install-system-units linda-keyd.service" in scripts["postin"]
 	assert "preset linda-keyd.service" in scripts["postin"]
 	assert not re.search(r"systemctl .*(start|enable).*linda-keyd\.service", scripts["postin"])
