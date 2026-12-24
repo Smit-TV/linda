@@ -180,11 +180,14 @@ class _ParagraphCache:
 
 	def __init__(self) -> None:
 		self._container: Node | None = None
-		#: In child order. Discarding any entry forces a fresh GetChildren on the next read.
+		#: Remember the order separately so an edit in the current paragraph can discard
+		#: its old text without having to fetch every child's identity again.
+		self._order: list[_Key] = []
 		self._known: dict[_Key, _EditorChild] = {}
 
 	def discard(self, node: Node) -> None:
 		if node == self._container:
+			self._order = []
 			self._known.clear()
 		elif self._known.pop(node.key, None) is None:
 			for key, paragraph in self._known.items():
@@ -211,29 +214,35 @@ class _ParagraphCache:
 	def read(self, root: Node, text: str) -> list[_EditorChild | None] | None:
 		"""A move can precede its edit event, so always check the current paragraph and its text."""
 		count = text.count(EMBEDDED_OBJECT)
-		if count < MIN_BATCH_PARAGRAPHS:
-			self._known.clear()
-			return None
-		if root != self._container:
+		if count < MIN_BATCH_PARAGRAPHS or root != self._container:
 			self._container = root
+			self._order = []
 			self._known.clear()
+		if count < MIN_BATCH_PARAGRAPHS:
+			return None
 		client = handler.client()
 		try:
 			offset = client.caretOffset(root)
 			if not 0 <= offset < len(text) or text[offset] != EMBEDDED_OBJECT:
 				offset = text.index(EMBEDDED_OBJECT)
 			index = text.count(EMBEDDED_OBJECT, 0, offset)
-			if len(self._known) == count:
-				paragraphs = list(self._known.values())
+			if len(self._order) == count:
+				key = self._order[index]
 				child = client.childAt(root, index) if count == len(text) else _linkedChild(root, offset)
-				if child == paragraphs[index].node and not paragraphs[index].isImage:
-					self._store({child.key: _EditorChild(child, client.text(child), _isBlock(child))})
-					paragraphs[index] = self._known[child.key]
-					return paragraphs
+				current = self._known.get(key)
+				if (
+					child is not None
+					and child.key == key
+					and (not current.isImage if current else "Text" in client.interfaces(child))
+				):
+					self._store({key: _EditorChild(child, client.text(child), _isBlock(child))})
+					if len(self._known) == count:
+						return [self._known[k] for k in self._order]
 		except NodeGone:
 			return None
 
 		children = _childKeys({root.key: count}).get(root.key)
+		self._order = children or []
 		if children is None:
 			self._known.clear()
 			return None

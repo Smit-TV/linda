@@ -361,6 +361,35 @@ result = chromium.EditorText(root, cache).caret()
 	assert done.value == 10
 
 
+def test_typingInTheCurrentParagraphDoesNotEnumerateTheEditorAgain(tmp_path: Path):
+	code = (
+		BATCH_EDITOR_CHILD
+		+ """
+offsets = {root: 1, first: -1, second: 0}
+client.caretOffset = offsets.get
+chromium.batch.children = Mock(wraps=chromium.batch.children)
+cache = chromium._ParagraphCache()
+original = chromium.EditorText(root, cache)
+for text in ("short", "longer", "edited"):
+	texts[second] = text
+	offsets[second] = len(text)
+	cache.discard(second)
+	edited = chromium.EditorText(root, cache)
+	assert edited.text.endswith(text) and edited.caret() == edited.length
+chromium.batch.children.assert_called_once()
+
+# When an edit and a move arrive together, the previous paragraph also needs updating.
+cache.discard(second)
+texts[second] = "last"
+offsets.update({root: 0, first: 1, second: -1})
+result = chromium.EditorText(root, cache).text
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == "0123456789xyz\nlast"
+
+
 def test_editorParagraphsAfterLiteralTextInAQuotation(tmp_path: Path):
 	code = (
 		BATCH_EDITOR_CHILD
