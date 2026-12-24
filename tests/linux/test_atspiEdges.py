@@ -350,7 +350,7 @@ chromium.batch.roles = lambda keys, timeout: [chromium.Atspi.Role.STATIC] + [chr
 cache = chromium._ParagraphCache()
 editor = chromium.EditorText(root, cache)
 chromium.batch.texts.assert_called_once()
-assert chromium.batch.texts.call_args.args[0] == [first.key, second.key]
+assert list(chromium.batch.texts.call_args.args[0]) == [first.key, second.key]
 assert editor.text == "lead\\none\\ntwo"
 
 # Chromium reports the same parent offset on the two sides of the break.
@@ -382,6 +382,66 @@ result = editor.text
 	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
 	done.assertClean()
 	assert done.value == "0123456789xyz\nsecond"
+
+
+def test_editorReusesLinksAndRefreshesTheChangedOne(tmp_path: Path):
+	code = (
+		BATCH_EDITOR_CHILD
+		+ """
+links = [Node(root.busName, f"/link{i}", None) for i in range(2)]
+static = Node(root.busName, "/static", None)
+byKey.update({node.key: node for node in [*links, static]})
+groups = {root: children, first: [links[0], static], second: [links[1]]}
+texts.update({first: chromium.EMBEDDED_OBJECT + " end", second: chromium.EMBEDDED_OBJECT})
+texts.update({links[0]: "first", links[1]: "second"})
+offsets = {root: 1, second: 0, links[1]: 3}
+client.caretOffset = offsets.get
+client.attributes = lambda node: {"display": "inline" if node in links else "block"}
+chromium.batch.children = lambda keys, timeout: [[c.key for c in groups[byKey[k]]] for k in keys]
+byKey[root.key] = root
+chromium.batch.roles = lambda keys, timeout: [
+	chromium.Atspi.Role.STATIC if byKey[k] == static else chromium.Atspi.Role.LINK for k in keys
+]
+chromium.batch.displays = lambda keys, timeout: [client.attributes(byKey[k])["display"] for k in keys]
+chromium._linkedChild = Mock(side_effect=AssertionError("looked up a link outside the batch"))
+cache = chromium._ParagraphCache()
+original = chromium.EditorText(root, cache)
+assert original.text == "first end\\nsecond" and original.caret() == 13
+chromium.batch.texts.reset_mock()
+texts[links[1]] = "update"
+assert chromium.EditorText(root, cache).text == "first end\\nupdate"
+assert all(links[0].key not in c.args[0] for c in chromium.batch.texts.call_args_list)
+texts[links[0]] = "other"
+cache.discard(links[0])
+result = chromium.EditorText(root, cache).text
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == "other end\nupdate"
+
+
+def test_editorBatchPreservesTheSingleCharacterOfANamedImage(tmp_path: Path):
+	code = (
+		BATCH_EDITOR_CHILD
+		+ """
+image = Node(root.busName, "/picture", None)
+byKey[image.key] = image
+texts.update({first: chromium.EMBEDDED_OBJECT, second: "next", image: None})
+client.caretOffset = lambda node: 0
+chromium.batch.children = lambda keys, timeout: [[first.key, second.key]] if keys == [root.key] else [[image.key]]
+chromium.batch.roles = lambda keys, timeout: [chromium.Atspi.Role.IMAGE]
+chromium.batch.names = lambda keys, timeout: ["smile"]
+chromium._linkedChild = Mock(side_effect=AssertionError("looked up a picture outside the batch"))
+editor = chromium.EditorText(root, chromium._ParagraphCache())
+assert editor.text == "smile\\nnext"
+assert editor.locate(3) == (first, 0)
+result = [editor.offsetOf(first, 1), editor.runAt(2).nodeLength]
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == [5, 1]
 
 
 #: A program that draws its own cursor, whose typed-in row was cleared by a key NVDA does not follow, as

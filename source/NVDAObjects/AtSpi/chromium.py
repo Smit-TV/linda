@@ -112,10 +112,67 @@ def _isBlock(node: Node) -> bool:
 	return not display.startswith("inline")
 
 
-class _Paragraph(NamedTuple):
+type _Key = tuple[str, str]
+
+
+class _EditorChild(NamedTuple):
 	node: Node
 	text: str
 	block: bool
+	children: "tuple[_EditorChild | None, ...]" = ()
+	isImage: bool = False
+
+
+def _childKeys(counts: dict[_Key, int]) -> dict[_Key, list[_Key]]:
+	"""Get children in embedded-character order. Chromium also exposes literal text as static
+	children. Trust a list only when its remaining children match the embedded characters.
+	"""
+	timeout = TIMEOUT_MS / 1000
+	groups = batch.children(list(counts), timeout)
+	mixed = [
+		key
+		for count, children in zip(counts.values(), groups)
+		if children and len(children) > count
+		for key in children
+	]
+	static = set()
+	if mixed:
+		static = {key for key, role in zip(mixed, batch.roles(mixed, timeout)) if role == Atspi.Role.STATIC}
+	result = {}
+	for (parent, count), children in zip(counts.items(), groups):
+		if not children:
+			continue
+		if len(children) > count:
+			children = [key for key in children if key not in static]
+		if len(children) == count and len(set(children)) == count and parent not in children:
+			result[parent] = children
+	return result
+
+
+def _readChildren(keys: list[_Key]) -> dict[_Key, _EditorChild]:
+	"""A missing reply leaves just that child to the ordinary hyperlink lookup."""
+	result = {}
+	timeout = TIMEOUT_MS / 1000
+	for group in batched(keys, PARAGRAPHS_PER_BATCH):
+		texts = batch.texts(group, timeout)
+		displays = batch.displays(group, timeout)
+		for key, text, display in zip(group, texts, displays):
+			if not isinstance(text, str) or not isinstance(display, str):
+				continue
+			child = accessibleFor.nodeFor(*key)
+			if child is not None:
+				result[key] = _EditorChild(child, text, not display.startswith("inline"))
+		# Pictures have a name instead of a Text interface. A failed text read alone
+		# cannot distinguish a picture from an object that just went away.
+		missing = [key for key, text in zip(group, texts) if text is None]
+		if missing:
+			images = [
+				key for key, role in zip(missing, batch.roles(missing, timeout)) if role == Atspi.Role.IMAGE
+			]
+			for key, name in zip(images, batch.names(images, timeout)):
+				if isinstance(name, str) and (child := accessibleFor.nodeFor(*key)) is not None:
+					result[key] = _EditorChild(child, name, False, isImage=True)
+	return result
 
 
 class _ParagraphCache:
@@ -124,33 +181,35 @@ class _ParagraphCache:
 	def __init__(self) -> None:
 		self._container: Node | None = None
 		#: In child order. Discarding any entry forces a fresh GetChildren on the next read.
-		self._known: dict[tuple[str, str], _Paragraph] = {}
+		self._known: dict[_Key, _EditorChild] = {}
 
 	def discard(self, node: Node) -> None:
 		if node == self._container:
 			self._known.clear()
-		else:
-			self._known.pop(node.key, None)
+		elif self._known.pop(node.key, None) is None:
+			for key, paragraph in self._known.items():
+				if any(c and c.node == node for c in paragraph.children):
+					del self._known[key]
+					break
 
-	def _fetch(self, keys: list[tuple[str, str]]) -> None:
-		"""Ask only for new and changed paragraphs. A missing reply takes the usual hyperlink path."""
-		if not keys:
-			return
-		timeout = TIMEOUT_MS / 1000
-		texts = batch.texts(keys, timeout)
-		displays = batch.displays(keys, timeout)
-		for key, text, display in zip(keys, texts, displays):
-			if not isinstance(text, str) or not isinstance(display, str):
-				continue
-			child = accessibleFor.nodeFor(*key)
-			if child is not None:
-				self._known[key] = _Paragraph(child, text, not display.startswith("inline"))
-
-	def read(self, root: Node, text: str) -> list[_Paragraph | None] | None:
-		"""Read the children in embedded-character order. When there is also literal text,
-		Chromium exposes that same text as static children, which have no embedded character.
-		A move can precede its edit event, so always check the current paragraph and its text.
+	def _store(self, fresh: dict[_Key, _EditorChild]) -> None:
+		"""Read inline objects such as links across all new paragraphs in one more batch.
+		Leave deeper nesting to the usual recursive reader.
 		"""
+		counts = {
+			key: p.text.count(EMBEDDED_OBJECT)
+			for key, p in fresh.items()
+			if not p.isImage and EMBEDDED_OBJECT in p.text
+		}
+		if counts:
+			groups = _childKeys(counts)
+			parts = _readChildren([key for group in groups.values() for key in group])
+			for key, group in groups.items():
+				fresh[key] = fresh[key]._replace(children=tuple(parts.get(k) for k in group))
+		self._known.update(fresh)
+
+	def read(self, root: Node, text: str) -> list[_EditorChild | None] | None:
+		"""A move can precede its edit event, so always check the current paragraph and its text."""
 		count = text.count(EMBEDDED_OBJECT)
 		if count < MIN_BATCH_PARAGRAPHS:
 			self._known.clear()
@@ -167,20 +226,15 @@ class _ParagraphCache:
 			if len(self._known) == count:
 				paragraphs = list(self._known.values())
 				child = client.childAt(root, index) if count == len(text) else _linkedChild(root, offset)
-				if child == paragraphs[index].node:
-					paragraphs[index] = self._known[child.key] = _Paragraph(
-						child, client.text(child), _isBlock(child)
-					)
+				if child == paragraphs[index].node and not paragraphs[index].isImage:
+					self._store({child.key: _EditorChild(child, client.text(child), _isBlock(child))})
+					paragraphs[index] = self._known[child.key]
 					return paragraphs
 		except NodeGone:
 			return None
 
-		timeout = TIMEOUT_MS / 1000
-		(children,) = batch.children([root.key], timeout)
-		if children and len(children) > count:
-			roles = batch.roles(children, timeout)
-			children = [key for key, role in zip(children, roles) if role != Atspi.Role.STATIC]
-		if not children or len(children) != count or len(set(children)) != count or root.key in children:
+		children = _childKeys({root.key: count}).get(root.key)
+		if children is None:
 			self._known.clear()
 			return None
 		self._known.pop(children[index], None)
@@ -188,7 +242,7 @@ class _ParagraphCache:
 		paragraphs = []
 		length = 0
 		for group in batched(children, PARAGRAPHS_PER_BATCH):
-			self._fetch([key for key in group if key not in self._known])
+			self._store(_readChildren([key for key in group if key not in self._known]))
 			for key in group:
 				paragraph = self._known.get(key)
 				paragraphs.append(paragraph)
@@ -237,13 +291,12 @@ class EditorText:
 		self.length += len(text)
 
 	def _add(
-		self, node: Node, depth: int, text: str | None = None, cache: _ParagraphCache | None = None
+		self, node: Node, depth: int, entry: _EditorChild | None = None, cache: _ParagraphCache | None = None
 	) -> None:
 		client = handler.client()
 		self.depths[node] = depth
 		try:
-			if text is None:
-				text = client.text(node)
+			text = entry.text if entry else client.text(node)
 		except NodeGone:
 			return
 		if not text:
@@ -254,7 +307,9 @@ class EditorText:
 			return
 		# A single wrapper, such as a quotation, can hold all the paragraphs.
 		inside = cache if text == EMBEDDED_OBJECT else None
-		paragraphs = cache.read(node, text) if cache and inside is None else None
+		paragraphs = entry.children if entry else None
+		if cache and inside is None:
+			paragraphs = cache.read(node, text)
 		children = None
 		runStart = 0
 		index = 0
@@ -280,6 +335,9 @@ class EditorText:
 			if child in self.depths:
 				# A stale link must not introduce a cycle in the parents followed by shownLine.
 				child = None
+			if child is not None and paragraph and paragraph.isImage:
+				self._append(paragraph.text or EMBEDDED_OBJECT, node, offset, 1)
+				continue
 			try:
 				hasText = child is not None and (paragraph is not None or "Text" in client.interfaces(child))
 			except NodeGone:
@@ -300,7 +358,7 @@ class EditorText:
 				self.blocks.add(child)
 			before = self.length
 			self.boundaries[node, offset] = before
-			self._add(child, depth + 1, paragraph.text if paragraph else None, cache=inside)
+			self._add(child, depth + 1, paragraph, cache=inside)
 			self.boundaries[node, offset + 1] = self.length
 			if block and self.length > before:
 				try:
@@ -308,7 +366,7 @@ class EditorText:
 				except NodeGone:
 					self._break = (child, 0)
 		self._append(text[runStart:], node, runStart)
-		if paragraphs:
+		if cache and paragraphs:
 			self._embedded = {position: child for child, position in self.parents.items()}
 
 	def runAt(self, offset: int) -> Run | None:
