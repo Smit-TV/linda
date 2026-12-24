@@ -226,6 +226,43 @@ contextMenu.rect = None
 filesPanel.children.remove(contextMenu)
 result["closedMenu"] = repr(handler._hitTest([filesWindow], None, 357, 112))
 
+# Desktop Icons NG: each icon is an unnamed box, whose picture and caption are named nothing or partly, and
+# the line with the focus and the whole name has no height.
+def desktopIcon(name, y):
+	picture = Node("", (24, y, 72, 72), role="image")
+	caption = [Node(" \\n ", (2, y + 72, 116, 37), role="label"), Node(name, (41, y + 72, 38, 19), role="label")]
+	line = Node(name + " Application", (2, y + 109, 116, 0), role="label")
+	line.focusable = True
+	return Node("", (2, y, 124, 117), [picture, Node("", (2, y + 72, 116, 37), caption, role="panel"), line], role="panel")
+
+
+background = Node("", (0, 0, 1920, 1171), role="panel")
+desktop = Node("", (0, 0, 1920, 1172), [background, desktopIcon("Chromium", 236), desktopIcon("ChatGPT", 938)], role="panel")
+desktopWindow = Node("Desktop Icons 1", (0, 0, 1920, 1172), [desktop], role="frame")
+
+
+class DesktopClient(Gtk4Client):
+	def accessibleAtPoint(self, node, x, y):
+		# The deepest at once, the uppermost first.
+		while True:
+			for child in reversed(node.children):
+				left, top_, width, height = child.rect
+				if left <= x < left + width and top_ <= y < top_ + height:
+					node = child
+					break
+			else:
+				return node
+
+	def states(self, node):
+		return super().states(node) | ({"focusable"} if getattr(node, "focusable", False) else set())
+
+
+client = DesktopClient()
+result["iconLine"] = repr(handler._hitTest([desktopWindow], None, 60, 1047))
+result["iconPicture"] = repr(handler._hitTest([desktopWindow], None, 60, 270))
+result["iconCaption"] = repr(handler._hitTest([desktopWindow], None, 60, 320))
+result["noIcon"] = repr(handler._hitTest([desktopWindow], None, 900, 600))
+
 # NVDA's own wx tree under GTK 3: its window is an unnamed panel with no children, which the tree's
 # items are found in, and which is kept.
 wxTree = Node("", (10, 40, 300, 400), role="panel")
@@ -277,6 +314,12 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	# An open menu's item is what is at its point; a closed menu's gives way to the file beneath.
 	assert value["openMenu"] == "Cut"
 	assert value["closedMenu"] == "compile_strings.sh. File"
+	# A desktop icon is its line with the whole name, where NVDA puts the mouse and on its picture.
+	assert value["iconLine"] == "ChatGPT Application"
+	assert value["iconPicture"] == "Chromium Application"
+	assert value["iconCaption"] == "Chromium"
+	# Beside the icons only the desktop is there.
+	assert value["noIcon"] == "Desktop Icons 1"
 	# Under GTK 3 an unnamed panel answered is kept: NVDA's own wx tree finds its items in it.
 	assert value["wxTree"] == " True"
 

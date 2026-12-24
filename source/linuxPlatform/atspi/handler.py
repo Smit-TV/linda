@@ -55,6 +55,10 @@ _POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cel
 _POINT_CONTAINER_ROLES = frozenset({"section", "panel", "filler", "landmark", "grouping", "document web"})
 #: Nodes looked at, at most, in looking past such an answer.
 MAX_POINT_SEARCH = 400
+#: Boxes looked in for the line that names an item of GTK 4 (_nameLineBeside): the answer, the box its caption
+#: is in and the item's own. An item's box has a few children, and one with more is not looked through.
+NAME_LINE_LEVELS = 3
+MAX_NAME_LINE_SIBLINGS = 10
 #: Levels looked in for the control at such a point: the answer and its nearest ancestors, which a
 #: control beside it is in. Where nothing holding the point is found, their containers are looked in
 #: again, even where their boxes miss the point, when the answer is deeper than that below the document:
@@ -1249,7 +1253,7 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
 			node = _controlPastContainer(c, top, node, x, y, work)
 		elif gtk4 and node != top:
-			node = _namedPastContainer(c, top, node)
+			node = _nameLineBeside(c, top, node, work) or _namedPastContainer(c, top, node)
 		return node
 	return None
 
@@ -1285,6 +1289,33 @@ def _isInClosedMenu(c, node: Node) -> bool:
 			return False
 		node = parent
 	return False
+
+
+def _nameLineBeside(c, top: Node, node: Node, work: _PointWork) -> Node | None:
+	"""Where node is unnamed, the focusable, named line with no height that stands for the item node is part
+	of, in node itself or in one of the boxes it is in; None where there is none. Desktop Icons NG draws an
+	icon as an unnamed box of a picture and a caption, and gives the focus to such a line in the box: no
+	point is in it, so that the mouse on an icon found the window of all of them."""
+	try:
+		if c.name(node).strip():
+			return None
+		for _ in range(NAME_LINE_LEVELS):
+			if node == top:
+				return None
+			for child in c.children(node)[:MAX_NAME_LINE_SIBLINGS]:
+				if not work.take():
+					return None
+				extents = c.extents(child)
+				if extents and not extents[3] and c.name(child).strip():
+					states = c.states(child)
+					if "focusable" in states and "showing" in states:
+						return child
+			node = c.parent(node)
+			if node is None:
+				return None
+	except NodeGone:
+		pass
+	return None
 
 
 def _namedPastContainer(c, top: Node, node: Node) -> Node:
