@@ -14,13 +14,13 @@ the layouts is kept or logged.
 import json
 import os
 import socket
-import stat
 import threading
 import time
 from collections.abc import Callable
 
 from logHandler import log
 
+from ..niri import socketPath
 from .desktopLayout import (
 	DEFAULT_MODEL,
 	DEFAULT_RULES,
@@ -39,16 +39,6 @@ RETRY_SECONDS = 1.0
 #: An event longer than this is not niri's.
 MAX_LINE = 16 * 1024 * 1024
 _READ_SIZE = 64 * 1024
-
-
-def socketPath() -> str | None:
-	"""niri's IPC socket, which it names to its session in NIRI_SOCKET."""
-	path = os.environ.get("NIRI_SOCKET")
-	try:
-		return path if path and stat.S_ISSOCK(os.stat(path).st_mode) else None
-	except OSError:
-		# niri leaves the variable in the user's service manager, where it outlives the session.
-		return None
 
 
 class EventStream:

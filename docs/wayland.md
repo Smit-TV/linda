@@ -180,9 +180,10 @@ sway 1.12 testing included layout switching, Linda's dialogs and the clipboard.
 
 ### niri
 
-Linda follows the keyboard layout niri says is in use, however you switch it. This was tested with niri 26.04 in a window of another desktop, not in a session of its own.
+Linda follows the keyboard layout niri says is in use, however you switch it. This was tested with niri 26.04 on Arch Linux.
 
-* Moving the mouse to the navigator object, the navigator object to the mouse, and mouse tracking aren't available. niri doesn't tell programs where the pointer or tiled windows are.
+* niri doesn't let a new window take the keyboard from a full screen window. Linda asks niri for it for its own dialogs and menu. Other programs' windows, password prompts among them, can still open without it. Press Alt+Tab to reach them.
+* niri doesn't start a program that shows administrator password prompts. Start one from its configuration, such as MATE's or KDE's polkit agent.
 
 ## Test your session
 

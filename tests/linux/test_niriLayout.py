@@ -13,13 +13,12 @@ The last runs niri itself, in a window of the rig's headless Mutter, when LINDA_
 
 import json
 import os
-import subprocess
-import time
 from pathlib import Path
 
 import harness
 import pytest
 from layoutStandIn import noSystemBus
+from niriSession import niriSession
 
 TITLE = "a window's title nobody else should read"
 
@@ -225,17 +224,7 @@ hotkey-overlay { skip-at-startup; }
 @pytest.mark.rigSession("wayland")
 def test_niriItselfIsFollowedWithTheOptionsOfItsKeymap(tmp_path: Path):
 	niri = os.environ["LINDA_TEST_NIRI"]
-	config = tmp_path / "config.kdl"
-	config.write_text(NIRI_CONFIG % ("us,ru", "grp:alt_shift_toggle"))
-	runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-	environment = {k: v for k, v in os.environ.items() if k != "DISPLAY"} | {"LIBGL_ALWAYS_SOFTWARE": "1"}
-	with open(tmp_path / "niri.log", "w") as log:
-		process = subprocess.Popen([niri, "--config", str(config)], env=environment, stdout=log, stderr=log)
-	try:
-		deadline = time.monotonic() + 20
-		while not (sockets := list(runtime.glob(f"niri.*.{process.pid}.sock"))):
-			assert process.poll() is None and time.monotonic() < deadline, (tmp_path / "niri.log").read_text()
-			time.sleep(0.05)
+	with niriSession(tmp_path, NIRI_CONFIG % ("us,ru", "grp:alt_shift_toggle")) as (config, environment):
 		result = runNiri(
 			tmp_path,
 			rf"""
@@ -260,11 +249,8 @@ result["last"] = changes[-1]
 feed.stop()
 result["threads"] = threads()
 """,
-			env={"NIRI_SOCKET": str(sockets[0]), "WAYLAND_DISPLAY": sockets[0].name.split(".")[1]},
+			env=environment,
 		)
-	finally:
-		process.terminate()
-		process.wait(10)
 	options = "grp:alt_shift_toggle"
 	assert result.value["feed"] == "WaylandKeymapFeed"
 	assert result.value["first"] == ["us,ru", ",", 0, "niri", options]

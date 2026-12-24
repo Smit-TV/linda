@@ -384,6 +384,7 @@ linuxPlatform/menuWindow.py
 linuxPlatform/messageSounds.py
 linuxPlatform/modalDialogs.py
 linuxPlatform/nvdaAddonStore.py
+linuxPlatform/niri.py
 linuxPlatform/ownGui.py
 linuxPlatform/pointer.py
 linuxPlatform/posixLocale.py
