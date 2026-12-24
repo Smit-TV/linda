@@ -72,6 +72,10 @@ HELPER_RANGE = keydClient.POINTER_MAX + 1
 
 _lock = threading.Lock()
 _display = None
+#: Where NVDA last put the pointer through linda-keyd, until GNOME Shell tells of a move: the first move
+#: there is NVDA's own, once, and any other move ends the wait, so that the user's own move back to that
+#: place is the user's.
+_expectedMove: tuple[int, int] | None = None
 #: (deadline, kind, detail) of each event sent here whose echo has not come: kind "button" with the X
 #: button pressed or released, or "motion".
 _echoes: deque[tuple[float, str, int]] = deque()
@@ -205,6 +209,13 @@ def handleWaylandButton(message: str, flags: int) -> bool:
 	return True
 
 
+def _helperMove(source, x: int, y: int, bounds: tuple[int, int, int, int]) -> None:
+	"""Put the pointer at a place on linda-keyd's axes, whose move GNOME Shell then tells of."""
+	global _expectedMove
+	source.pointerMove(x, y)
+	_expectedMove = fromHelperRange(x, y, bounds)
+
+
 def _helperMouseEvent(flags: int, dx: int, dy: int) -> None:
 	"""Queue moves and button changes on the same connection in Windows order."""
 	source = _requireHelper()
@@ -217,14 +228,14 @@ def _helperMouseEvent(flags: int, dx: int, dy: int) -> None:
 			if flags & MOUSEEVENTF_ABSOLUTE:
 				x = min(max(int(dx), 0), keydClient.POINTER_MAX)
 				y = min(max(int(dy), 0), keydClient.POINTER_MAX)
-				source.pointerMove(x, y)
+				_helperMove(source, x, y, desktopBounds())
 			elif dx or dy:
 				last = source.pointerPosition()
 				if last is None:
 					raise NoLinuxImplementation("the mouse pointer", "its current position is unknown")
 				bounds = desktopBounds()
 				x, y = fromHelperRange(*last, bounds)
-				source.pointerMove(*toHelperRange(x + dx, y + dy, bounds))
+				_helperMove(source, *toHelperRange(x + dx, y + dy, bounds), bounds)
 		for downFlag, upFlag, button in BUTTON_FLAGS:
 			if flags & (downFlag | upFlag):
 				source.pointerButton(
@@ -309,7 +320,8 @@ def moveTo(x: int, y: int) -> None:
 	if displayServer.isWayland():
 		source = _requireHelper()
 		with _lock:
-			source.pointerMove(*toHelperRange(x, y, desktopBounds()))
+			bounds = desktopBounds()
+			_helperMove(source, *toHelperRange(x, y, bounds), bounds)
 		return
 	from Xlib import X
 	from Xlib.ext import xtest
@@ -460,7 +472,7 @@ def _refreshMouseObjectFromShell() -> bool:
 
 	feature = platformFeatures.Feature.POINTER_PLACE
 	try:
-		found = objectAtScreenPoint(*shellWindows.pointer())
+		found = objectAtScreenPoint(*shellWindows.pointer(), atRest=True)
 	except shellWindows.NotAvailable:
 		shellWindows.forget()
 		ui.message(platformFeatures.unavailableMessage(feature))
@@ -474,7 +486,7 @@ def _refreshMouseObjectFromShell() -> bool:
 	return True
 
 
-def objectAtScreenPoint(x: int, y: int):
+def objectAtScreenPoint(x: int, y: int, atRest: bool = False):
 	"""In a Wayland session, the object at x, y on the screen, as (object, x, y) with the point in the
 	space AT-SPI gives the object's positions in, which is its window's; None when no window AT-SPI has
 	is there. GNOME Shell's own objects, as its top bar, overview, quick settings and notifications, come
@@ -482,6 +494,8 @@ def objectAtScreenPoint(x: int, y: int):
 	extension, and the object in it from AT-SPI. One transparent to the mouse gives way to its nearest
 	ancestor that is not.
 
+	:param atRest: Whether the pointer stays there and a command waits for the answer, which Chromium gives
+		right only when asked again.
 	:raise shellWindows.NotAvailable: the extension does not answer.
 	"""
 	from linuxPlatform import shellWindows
@@ -496,7 +510,10 @@ def objectAtScreenPoint(x: int, y: int):
 	if found is None:
 		return None
 	topLevel, windowX, windowY = found
-	node = handler.nodeAtPointAtRest(topLevel, windowX, windowY)
+	if atRest:
+		node = handler.nodeAtPointAtRest(topLevel, windowX, windowY)
+	else:
+		node = handler._hitTest([topLevel], None, windowX, windowY)
 	if node is None:
 		return None
 	obj = handler.getObject(node)
@@ -723,7 +740,34 @@ class Watcher:
 			log.exception("Handing a mouse event to NVDA")
 
 
-_watcher: Watcher | None = None
+class ShellWatcher:
+	"""Follows the pointer in a GNOME Wayland session, through the moves Linda's GNOME Shell extension
+	sends (shellWindows.PointerWatch), and hands each to deliver as Watcher does on the X display.
+
+	The first move after NVDA put the pointer through linda-keyd is NVDA's own when it is to that place,
+	and no later one: the user's own mouse may take the pointer away and back. No program but GNOME Shell
+	hears the buttons there, so presses and releases are not handed on.
+	"""
+
+	def __init__(self, deliver: Callable[[int, int, int, bool], object]) -> None:
+		from linuxPlatform import shellWindows
+
+		self._deliver = deliver
+		self._watch = shellWindows.PointerWatch(self._moved)
+
+	def start(self) -> None:
+		self._watch.start()
+
+	def stop(self) -> None:
+		self._watch.stop()
+
+	def _moved(self, x: int, y: int) -> None:
+		global _expectedMove
+		expected, _expectedMove = _expectedMove, None
+		self._deliver(WM_MOUSEMOVE, x, y, expected == (x, y))
+
+
+_watcher: Watcher | ShellWatcher | None = None
 
 
 def startWatching() -> None:
@@ -734,14 +778,21 @@ def startWatching() -> None:
 	from linuxPlatform import inputHook, keys
 
 	# With the keyboard left alone the pointer is too: NVDA is then at rest, touching no device.
-	if _watcher is not None or not isAvailable() or not keys.isEnabled():
+	if _watcher is not None or not keys.isEnabled():
 		return
-
-	watcher = Watcher(inputHook.deliverMouse)
+	if displayServer.isWayland():
+		# Only GNOME Shell knows where the pointer is, and tells through Linda's extension.
+		if displayServer.compositor() != "gnome":
+			return
+		watcher = ShellWatcher(inputHook.deliverMouse)
+	elif isAvailable():
+		watcher = Watcher(inputHook.deliverMouse)
+	else:
+		return
 	try:
 		watcher.start()
 	except Exception:
-		log.warning("NVDA cannot follow the mouse on the X display", exc_info=True)
+		log.warning("NVDA cannot follow the mouse", exc_info=True)
 		return
 	_watcher = watcher
 

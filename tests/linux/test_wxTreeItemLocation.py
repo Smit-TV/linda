@@ -218,7 +218,7 @@ def test_onWaylandTheObjectUnderTheMouseIsRedirected(tmp_path: Path):
 		tree = Obj("tree view", item)
 		shellWindows.shellNodeAt = lambda x, y: None
 		shellWindows.windowPoint = lambda x, y: ("top", x - 800, y - 410)
-		handler.nodeAtPointAtRest = lambda top, x, y: "panel"
+		handler._hitTest = lambda windows, active, x, y: "panel"
 		handler.getObject = lambda node: tree
 		obj, x, y = pointer.objectAtScreenPoint(960, 497)
 		result = {"redirected": [obj.name, x, y], "asked": list(asked)}

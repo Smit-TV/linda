@@ -24,6 +24,7 @@ top-level is the size of its buffer and its document that of its frame, which ag
 import dataclasses
 import threading
 import time
+from collections.abc import Callable
 
 from logHandler import log
 
@@ -58,6 +59,18 @@ _WINDOW_GROUP_NAMES = frozenset({"Window group", "Wayland window", "Wayland surf
 MAX_SHELL_CHILDREN = 1000
 #: Objects with no size, one in another, looked into for a point, at most.
 MAX_SIZELESS_DEPTH = 4
+#: The extension's interface version that sends the pointer's moves.
+WATCH_VERSION = 2
+#: Seconds between asks to have the pointer's moves, which an extension enabled anew needs.
+WATCH_RETRY_SECONDS = 5
+#: Seconds stopping waits for the thread the moves are heard on.
+WATCH_STOP_SECONDS = 2.0
+#: The message bus, whose NameOwnerChanged says when GNOME Shell's name changes hands.
+DBUS_NAME = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
+#: Seconds between those asks while access is refused, and how many of them come so soon.
+WATCH_SOON_SECONDS = 0.5
+WATCH_SOON_TIMES = 10
 
 
 @dataclasses.dataclass(frozen=True)
@@ -324,6 +337,180 @@ def _extents(node) -> tuple[int, int, int, int] | None:
 	except NodeGone:
 		return None
 	return tuple(extents) if extents else None
+
+
+class PointerWatch:
+	"""Hears the pointer's moves from the extension, on a thread of its own, and hands each place to
+	onMove there.
+
+	The extension is asked for them every WATCH_RETRY_SECONDS, so that one enabled after Linda started is
+	found, and one enabled again is asked again: GNOME Shell disables its extensions while the screen is
+	locked and enables them anew as it is unlocked, and an extension enabled anew knows of no watcher. It
+	is asked at once when it says it is Ready, from version 3, and when GNOME Shell's name changes hands,
+	as GNOME Shell restarting. Asking again is harmless. The extension stops sending when Linda leaves the
+	bus, and when linda-keyd lets go of the keyboard, which ends Linda's access; asking again gets it anew.
+	Refused access, Linda asks a few times sooner: linda-keyd may not hold the keyboard yet, and an
+	extension just enabled may not have found linda-keyd.
+	"""
+
+	def __init__(self, onMove: Callable[[int, int], object]) -> None:
+		from gi.repository import GLib
+
+		self._onMove = onMove
+		self._context = GLib.MainContext.new()
+		self._loop = GLib.MainLoop.new(self._context, False)
+		self._thread = threading.Thread(target=self._run, name="lindaShellPointer", daemon=True)
+		self._retry = None
+		self.watching = False
+		#: Whether the extension was last found without the moves, which is said once.
+		self._toldMissing = False
+		#: Refusals in a row, since the extension or its access may last have changed.
+		self._refusals = 0
+
+	def start(self) -> None:
+		self._thread.start()
+
+	def stop(self) -> None:
+		from gi.repository import GLib
+
+		if not self._thread.is_alive():
+			return
+		source = GLib.idle_source_new()
+		source.set_callback(lambda *args: self._loop.quit() or GLib.SOURCE_REMOVE)
+		source.attach(self._context)
+		self._thread.join(WATCH_STOP_SECONDS)
+
+	def _run(self) -> None:
+		from gi.repository import Gio
+
+		self._context.push_thread_default()
+		subscriptions = []
+		bus = None
+		try:
+			bus = _bus()
+			subscriptions.append(
+				bus.signal_subscribe(
+					BUS_NAME,
+					INTERFACE,
+					"PointerMoved",
+					OBJECT_PATH,
+					None,
+					Gio.DBusSignalFlags.NONE,
+					self._onMoved,
+				)
+			)
+			subscriptions.append(
+				bus.signal_subscribe(
+					BUS_NAME,
+					INTERFACE,
+					"Ready",
+					OBJECT_PATH,
+					None,
+					Gio.DBusSignalFlags.NONE,
+					self._onReady,
+				)
+			)
+			subscriptions.append(
+				bus.signal_subscribe(
+					DBUS_NAME,
+					DBUS_NAME,
+					"NameOwnerChanged",
+					DBUS_PATH,
+					BUS_NAME,
+					Gio.DBusSignalFlags.NONE,
+					self._onOwnerChanged,
+				)
+			)
+			self._watch()
+			self._loop.run()
+		except Exception:
+			log.exception("The mouse stopped being followed through Linda's GNOME Shell extension")
+		finally:
+			self._cancelRetry()
+			if self.watching:
+				try:
+					_call("UnwatchPointer", "()")
+				except NotAvailable:
+					pass
+				self.watching = False
+			for subscription in subscriptions:
+				bus.signal_unsubscribe(subscription)
+			self._context.pop_thread_default()
+
+	def _watch(self) -> None:
+		from gi.repository import GLib
+
+		self._cancelRetry()
+		try:
+			(version,) = _call(
+				"Get", "(v)", GLib.Variant("(ss)", (INTERFACE, "Version")), PROPERTIES_INTERFACE
+			)
+			if version < WATCH_VERSION:
+				raise NotAvailable(f"the extension is version {version}, which sends no moves")
+			_callWithAccess("WatchPointer", "()")
+		except AccessDenied as e:
+			self.watching = False
+			self._refusals += 1
+			if self._refusals == WATCH_SOON_TIMES:
+				log.info(f"Mouse tracking waits for access to Linda's GNOME Shell extension: {e}")
+			soon = self._refusals < WATCH_SOON_TIMES
+			self._scheduleRetry(WATCH_SOON_SECONDS if soon else WATCH_RETRY_SECONDS)
+			return
+		except NotAvailable as e:
+			self.watching = False
+			if not self._toldMissing:
+				self._toldMissing = True
+				log.info(f"Mouse tracking waits for Linda's GNOME Shell extension, version 2 or later: {e}")
+			self._scheduleRetry()
+			return
+		if not self.watching:
+			log.info("The mouse is followed through Linda's GNOME Shell extension")
+		self.watching = True
+		self._toldMissing = False
+		self._refusals = 0
+		# Asked again, in case it was enabled anew since.
+		self._scheduleRetry()
+
+	def _scheduleRetry(self, seconds: float | None = None) -> None:
+		from gi.repository import GLib
+
+		self._retry = GLib.timeout_source_new(
+			int(1000 * (WATCH_RETRY_SECONDS if seconds is None else seconds))
+		)
+		self._retry.set_callback(self._onRetry)
+		self._retry.attach(self._context)
+
+	def _onRetry(self, *args) -> bool:
+		self._retry = None
+		self._watch()
+		return False
+
+	def _cancelRetry(self) -> None:
+		if self._retry is not None:
+			self._retry.destroy()
+			self._retry = None
+
+	def _onOwnerChanged(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+		_name, _old, new = parameters.unpack()
+		self.watching = False
+		self._refusals = 0
+		forget()
+		if new:
+			self._watch()
+		else:
+			self._cancelRetry()
+			self._scheduleRetry()
+
+	def _onReady(self, *args) -> None:
+		self._refusals = 0
+		self._watch()
+
+	def _onMoved(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+		x, y = parameters.unpack()
+		try:
+			self._onMove(x, y)
+		except Exception:
+			log.exception("Handing the pointer's move to NVDA")
 
 
 def shellNodeAt(x: int, y: int):

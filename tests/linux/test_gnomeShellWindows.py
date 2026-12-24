@@ -568,7 +568,7 @@ def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_p
 
 		windowsAsked = []
 		shellWindows.windowPoint = lambda x, y: windowsAsked.append([x, y]) or ("topLevel", x - 100, y - 50)
-		handler.nodeAtPointAtRest = lambda window, x, y: "inWindow"
+		handler._hitTest = lambda windows, active, x, y: "inWindow"
 		OBJECTS["inWindow"] = Obj(Node("text field", (0, 0, 1, 1), busName=":1.20"), False)
 		result = {}
 		# The overview open: the top bar above it, then its background over the windows.

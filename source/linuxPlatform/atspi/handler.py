@@ -1380,6 +1380,12 @@ def _shownChildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | Non
 	return None
 
 
+def isBareContainer(node: Node) -> bool:
+	"""Whether node is a web document or an unnamed container, which Chromium may give for a point of a
+	control it does not hold."""
+	return _isBareContainer(client(), node)
+
+
 def _isBareContainer(c, node: Node) -> bool:
 	try:
 		role = c.role(node)

@@ -1424,7 +1424,7 @@ class GlobalCommands(ScriptableObject):
 			# mouse object is the navigator object the pointer was put on.
 			api.setMouseObject(api.getNavigatorObject())
 			return
-		mouseHandler.executeMouseMoveEvent(x, y)
+		mouseHandler.executeMouseMoveEvent(x, y, requested=True)
 
 	@script(
 		description=_(
@@ -3170,6 +3170,9 @@ class GlobalCommands(ScriptableObject):
 		gesture="kb:NVDA+m",
 	)
 	def script_toggleMouseTracking(self, gesture):
+		if not platformFeatures.isAvailableNow(Feature.MOUSE_TRACKING):
+			ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_TRACKING))
+			return
 		if config.conf["mouse"]["enableMouseTracking"]:
 			# Translators: presented when the mouse tracking is toggled.
 			state = _("Mouse tracking off")
@@ -3186,6 +3189,9 @@ class GlobalCommands(ScriptableObject):
 		category=SCRCAT_MOUSE,
 	)
 	def script_toggleMouseAudioCoordinates(self, gesture: inputCore.InputGesture):
+		if not platformFeatures.isAvailableNow(Feature.MOUSE_TRACKING):
+			ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_TRACKING))
+			return
 		# Translators: Reported when mouse audio coordinates are toggled on.
 		enabledMsg = _("Mouse audio coordinates on")
 		# Translators: Reported when mouse audio coordinates are toggled off.
@@ -3203,6 +3209,9 @@ class GlobalCommands(ScriptableObject):
 		category=SCRCAT_MOUSE,
 	)
 	def script_toggleMouseTextResolution(self, gesture):
+		if not platformFeatures.isAvailableNow(Feature.MOUSE_TRACKING):
+			ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_TRACKING))
+			return
 		values = textInfos.MOUSE_TEXT_RESOLUTION_UNITS
 		labels = [textInfos.unitLabels[x] for x in values]
 		try:

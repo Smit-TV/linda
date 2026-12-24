@@ -313,6 +313,72 @@ def test_audioCoordinates(desktop: DesktopSession, tmp_path: Path):
 	quitClean(desktop)
 
 
+def test_aGuessUnderThePointerIsReportedForACommandWithoutMouseTracking(tmp_path: Path):
+	"""Moving the mouse to the navigator object reports the object there whether or not the mouse is
+	followed, also when the first one found may be a guess, as Chromium's sections are, and is asked for
+	again at rest."""
+	code = """
+import types
+
+import api
+import config
+import core
+import eventHandler
+import mouseHandler
+
+config.conf["mouse"]["enableMouseTracking"] = False
+config.conf["mouse"]["audioCoordinatesOnMouseMove"] = False
+# No monitors to ask: the point stays where it is.
+mouseHandler.wx = types.SimpleNamespace(Display=types.SimpleNamespace(GetCount=lambda: 0))
+mouseHandler.getMouseRestrictedToScreens = lambda x, y, displays: (x, y)
+mouseHandler.getTotalWidthAndHeightAndMinimumPosition = lambda displays: (100, 100, None)
+later = []
+
+
+class Timer:
+	def Stop(self):
+		pass
+
+
+core.callLater = lambda delay, function, *args: later.append((function, args)) or Timer()
+
+
+class Guess:
+	mayBeGuessAtPoint = True
+	beTransparentToMouse = False
+	parent = None
+	sleepMode = False
+
+
+class Desktop:
+	def objectFromPoint(self, x, y):
+		return guess
+
+
+guess = Guess()
+api.getDesktopObject = lambda: Desktop()
+api.getMouseObject = lambda: Desktop()
+reported = []
+api.setMouseObject = lambda obj: reported.append(obj) or True
+events = []
+eventHandler.executeEvent = lambda name, obj, **kwargs: events.append([name, kwargs])
+result = {}
+for requested in (False, True):
+	reported.clear()
+	events.clear()
+	mouseHandler.executeMouseMoveEvent(10, 20, requested=requested)
+	while later:
+		function, args = later.pop(0)
+		function(*args)
+	result[str(requested)] = [len(reported), list(events)]
+"""
+	done = harness.runChild(tmp_path, code)
+	done.assertClean()
+	# Moved by itself, with the mouse not followed, it is not reported.
+	assert done.value["False"] == [0, []]
+	assert done.value["True"] == [1, [["mouseMove", {"x": 10, "y": 20}]]]
+
+
 def test_screenBrightness(tmp_path: Path):
 	"""What audio coordinates read the brightness from: the pixel under the pointer, as X has it."""
 	code = (

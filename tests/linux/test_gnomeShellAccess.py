@@ -470,3 +470,80 @@ def test_lindaGetsAccessByItselfAndAgainAfterItEnded(desktop: Desktop, tmp_path:
 		"again": [10, 20],
 		"wayland": True,
 	}
+
+
+def test_mouseTrackingGetsTheMovesAndAgainEachTimeAccessEnded(desktop: Desktop, tmp_path: Path):
+	done = harness.runChild(
+		tmp_path,
+		textwrap.dedent(
+			f"""
+			import time
+
+			from gi.repository import GLib
+			from linuxPlatform import inputHook, pointer, shellWindows
+			from linuxPlatform.keys import kernel, keydClient
+
+			# Longer than anything here waits, but where the extension says nothing as access ends.
+			shellWindows.WATCH_RETRY_SECONDS = 30
+
+			def connect():
+				features = keydClient.FEATURE_WAIT | keydClient.FEATURE_CONFIRM
+				source = kernel.KernelKeySource(*keydClient.connect({str(desktop.socket)!r}, 5.0, features))
+				source.start(lambda event: False, lambda: None)
+				return source
+
+			def do(line):
+				return shellWindows._bus().call_sync(
+					"org.gnome.Shell", "/test", "org.linda.Test", "Do", GLib.Variant("(s)", (line,)), None, 0, 2000, None
+				).unpack()[0]
+
+			def heard(place, seconds=4.0):
+				# The pointer goes there and back until the move is heard, as access may only be on its way.
+				deadline = time.monotonic() + seconds
+				while time.monotonic() < deadline:
+					do("move 1 1")
+					time.sleep(0.1)
+					do("move %d %d" % place)
+					time.sleep(0.1)
+					if place in moves:
+						return True
+				return False
+
+			moves = []
+			watcher = pointer.ShellWatcher(lambda message, x, y, injected: moves.append((x, y)))
+			watcher.start()
+			result = {{"withoutKeyboard": heard((5, 5), 1.0)}}
+			inputHook._source = source = connect()
+			result["withKeyboard"] = heard((30, 40))
+			do("lock")
+			result["locked"] = heard((50, 60), 1.0)
+			do("unlock")
+			result["unlocked"] = heard((70, 80))
+			# linda-keyd lets go, as in a session switch: nothing says so to NVDA, which asks again in time.
+			shellWindows.WATCH_RETRY_SECONDS = 1
+			watcher._watch._onReady()
+			source.stop()
+			time.sleep(0.3)
+			result["released"] = heard((90, 91), 1.0)
+			inputHook._source = source = connect()
+			result["heldAgain"] = heard((92, 93))
+			watcher.stop()
+			result["stopped"] = heard((94, 95), 0.5)
+			source.stop()
+			"""
+		),
+		env={
+			"DBUS_SESSION_BUS_ADDRESS": desktop.sessionBus,
+			"DBUS_SYSTEM_BUS_ADDRESS": desktop.systemBus,
+		},
+	)
+	done.assertClean()
+	assert done.value == {
+		"withoutKeyboard": False,
+		"withKeyboard": True,
+		"locked": False,
+		"unlocked": True,
+		"released": False,
+		"heldAgain": True,
+		"stopped": False,
+	}
