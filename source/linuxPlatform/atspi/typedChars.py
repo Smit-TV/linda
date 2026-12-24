@@ -332,6 +332,12 @@ def _lastKeyDown():
 	return lastKeyDown() if lastKeyDown is not None else None
 
 
+def lastKeyTyped() -> bool:
+	"""Whether the last key to go down types a character."""
+	key = _lastKeyDown()
+	return key is not None and key.typing and key.text >= " "
+
+
 def isOneCharacter(text: str) -> bool:
 	"""Whether text is one character as NVDA counts them, a grapheme cluster: an emoji, or a letter
 	with its combining marks."""

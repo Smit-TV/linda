@@ -1422,7 +1422,7 @@ def treeInterceptorClassFor(obj) -> type | None:
 		raw = obj.atspiRole
 		if raw in ("document text", "document spreadsheet", "document presentation"):
 			return AtSpiBuffer
-		if "editable" in obj.atspiStates:
+		if "editable" in obj.atspiStates or handler.webkitEditorOf(obj.node) is not None:
 			return None
 		attrs = obj.atspiAttributes
 		xmlRole = attrs.get("xml-roles", "").split(" ")[0]
