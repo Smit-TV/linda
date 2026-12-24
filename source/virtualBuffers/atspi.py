@@ -1147,6 +1147,16 @@ class AtSpiBuffer(VirtualBuffer):
 			return True
 		return super()._shouldIgnoreFocus(obj)
 
+	def _cacheFocusSpeech(self, obj, focusInfo):
+		from NVDAObjects.AtSpi.chromium import ChromiumRichTextEditor
+
+		if isinstance(obj, ChromiumRichTextEditor) and not focusInfo.isCollapsed:
+			# The browse caret stays at the start of the field. Cache the enclosing controls there.
+			# Parsing the formatting of every paragraph can take longer than reading the editor.
+			focusInfo.collapse()
+			focusInfo.expand(textInfos.UNIT_CHARACTER)
+		super()._cacheFocusSpeech(obj, focusInfo)
+
 	def _set_selection(self, info, reason=OutputReason.CARET):
 		if reason != OutputReason.FOCUS:
 			self._unplacedFocus = None
