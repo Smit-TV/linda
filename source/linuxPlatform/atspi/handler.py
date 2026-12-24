@@ -1754,9 +1754,37 @@ def webkitCaretMoved(paragraph: Node, document: Node) -> bool:
 	return True
 
 
-def _webkitParagraphAtCaret(container: Node, depth: int = WEBKIT_PARAGRAPH_DEPTH) -> Node | None:
+def followWebKitCaret(editor: Node) -> None:
+	"""Follow a silent paragraph change while the body of an editable page is still unknown."""
 	c = client()
-	for index in range(min(c.childCount(container), WEBKIT_PARAGRAPH_LIMIT)):
+	if c.caretOffset(editor) >= 0:
+		return
+	document = next((doc for doc, current in _webkitEditors.values() if current == editor), None)
+	if document is None:
+		return
+	near = c.indexInParent(editor) if c.parent(editor) == document else None
+	if (paragraph := _webkitParagraphAtCaret(document, near=near)) is not None:
+		webkitCaretMoved(paragraph, document)
+
+
+def _webkitParagraphAtCaret(
+	container: Node,
+	depth: int = WEBKIT_PARAGRAPH_DEPTH,
+	*,
+	near: int | None = None,
+) -> Node | None:
+	c = client()
+	count = c.childCount(container)
+	indices = range(min(count, WEBKIT_PARAGRAPH_LIMIT))
+	if near is not None and 0 <= near < count:
+		# Try the neighbours and both ends first, then a bounded range around the old position.
+		start = max(0, min(near - WEBKIT_PARAGRAPH_LIMIT // 2, count - WEBKIT_PARAGRAPH_LIMIT))
+		window = range(start, min(count, start + WEBKIT_PARAGRAPH_LIMIT))
+		candidates = (near + 1, near - 1, 0, count - 1, *sorted(window, key=lambda i: abs(i - near)))
+		indices = list(dict.fromkeys(i for i in candidates if i != near and 0 <= i < count))[
+			:WEBKIT_PARAGRAPH_LIMIT
+		]
+	for index in indices:
 		child = c.childAt(container, index)
 		if child is None or "Text" not in c.interfaces(child) or c.caretOffset(child) < 0:
 			continue

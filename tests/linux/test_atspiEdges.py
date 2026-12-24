@@ -860,3 +860,89 @@ def test_webkitFocusHandoffOnlySpeaksANewMove(tmp_path: Path):
 	)
 	done.assertClean()
 	assert done.value == [[[0, 0], 1], [[0, 1], 1], [[0, 0], 1]]
+
+
+def test_webkitFollowsACaretWithoutAnEventOnlyInTheFocusedEditor(tmp_path: Path):
+	"""Evolution can move between paragraphs before Linda runs the script and send no caret event."""
+	done = harness.runChild(
+		tmp_path,
+		"""
+		import eventHandler
+		import api
+		import core
+		import textInfos
+		from NVDAObjects.AtSpi import AtSpi, WebKitEditor
+		from linuxPlatform.atspi import handler
+		from linuxPlatform.atspi.client import Node
+
+		document = Node(":1.9", "/document", None)
+		def paragraph(index):
+			return Node(document.busName, f"/paragraph/{index}", None)
+
+		class Page:
+			current = 400
+			probes = []
+
+			def childCount(self, node):
+				return 950 if node == document else 0
+			def childAt(self, node, index):
+				self.probes.append(index)
+				return paragraph(index)
+			def indexInParent(self, node):
+				return int(node.path.rsplit("/", 1)[1])
+			def parent(self, node):
+				return document
+			def caretOffset(self, node):
+				return 0 if node == paragraph(self.current) else -1
+			def attributes(self, node):
+				return {"toolkit": "WebKitGTK", "tag": "div"}
+			def defaultTextAttributes(self, node):
+				return {"editable": "true"}
+			def interfaces(self, node):
+				return {"Text"}
+			def states(self, node):
+				return set()
+
+		page = Page()
+		handler.client = lambda: page
+		handler.getObject = lambda node: node
+		focus = object.__new__(WebKitEditor)
+		focus.node = paragraph(400)
+		focus.atspiParentNode = document
+		focus.atspiAttributes = page.attributes(focus.node)
+		handler._rememberWebKitEditor(document, focus.node)
+		api.getFocusObject = lambda: focus
+		eventHandler.lastQueuedFocusObject = focus
+		queued = []
+		eventHandler.queueEvent = lambda name, node: queued.append((name, node.path))
+		pending = []
+		core.callLater = lambda delay, callback: pending.append(callback)
+		# The normal script sends the movement. Its old paragraph no longer contains the caret.
+		AtSpi._caretMovementScriptHelper = lambda self, gesture, unit: None
+
+		def move():
+			focus._caretMovementScriptHelper(None, textInfos.UNIT_LINE)
+		def finish():
+			while pending:
+				pending.pop(0)()
+
+		move()
+		finish()
+		assert not page.probes and not queued
+		page.current = 401
+		move()
+		eventHandler.lastQueuedFocusObject = None
+		finish()
+		assert not page.probes and not queued
+		eventHandler.lastQueuedFocusObject = focus
+		move()
+		move()
+		finish()
+		result = [queued, page.probes]
+		""",
+		prepare="config",
+	)
+	done.assertClean()
+	queued, probes = done.value
+	assert queued == [["gainFocus", "/paragraph/401"]]
+	assert len(probes) <= 3

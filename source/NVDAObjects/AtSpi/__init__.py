@@ -1589,6 +1589,25 @@ class WebKitEditor(AtSpi):
 		gesture.send()
 		core.callLater(self.CHECK_MS, self._noteDeletion)
 
+	_caretCheckPending = False
+
+	def _caretMovementScriptHelper(self, gesture, unit) -> None:
+		super()._caretMovementScriptHelper(gesture, unit)
+		# Evolution can move to a sibling before the script runs and send no caret event.
+		# The body already covers every paragraph. Only a stand-in needs a second look.
+		if not self._caretCheckPending and self.atspiAttributes.get("tag") != "body":
+			self._caretCheckPending = True
+			core.callLater(self.CHECK_MS, self._checkParagraph)
+
+	def _checkParagraph(self) -> None:
+		self._caretCheckPending = False
+		if self is not api.getFocusObject() or self is not eventHandler.lastQueuedFocusObject:
+			return
+		try:
+			handler.followWebKitCaret(self.node)
+		except NodeGone:
+			return
+
 	def _caretScriptPostMovedHelper(self, speakUnit, gesture, info=None) -> None:
 		super()._caretScriptPostMovedHelper(speakUnit, gesture, info)
 		self.detectPossibleSelectionChange()
