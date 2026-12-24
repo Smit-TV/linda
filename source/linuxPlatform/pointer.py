@@ -414,35 +414,157 @@ def keyState(vkCode: int) -> int:
 	return 1 << 15 if mask & (1 << (7 + logical)) else 0
 
 
-def refreshMouseObject() -> None:
+def refreshMouseObject() -> bool:
 	"""Make NVDA's mouse object the one under the pointer now.
 
 	On Windows it is the one the last mouse move found, which is stale while mouse tracking is off,
 	as moves are then not followed; asked for, it is better found where the pointer is.
 
-	In a Wayland session NVDA cannot learn where the pointer is, and says so."""
+	In a Wayland session only Linda's GNOME Shell extension can say where the pointer is, and over which
+	window; without it NVDA says why it cannot, and this returns False."""
 	import api
-	import platformFeatures
-	import ui
 	from logHandler import log
 
 	if displayServer.isWayland():
-		ui.message(platformFeatures.unavailableMessage(platformFeatures.Feature.POINTER))
-		return
+		return _refreshMouseObjectFromShell()
 	try:
 		x, y = position()
 	except NoLinuxImplementation:
-		return
+		return True
 	try:
 		obj = api.getDesktopObject().objectFromPoint(x, y)
 	# Whatever the application under the pointer raises: the mouse object stays as it was.
 	except Exception:  # noqa: BLE001
 		log.debugWarning(f"Finding the object at {x}, {y}", exc_info=True)
-		return
+		return True
 	while obj and obj.beTransparentToMouse:
 		obj = obj.parent
 	if obj:
 		api.setMouseObject(obj)
+	return True
+
+
+class PlaceUnavailable(Exception):
+	"""Nothing can say where windows and the pointer are now; its text says why, for the user."""
+
+
+def _refreshMouseObjectFromShell() -> bool:
+	"""refreshMouseObject in a Wayland session: the pointer's place from Linda's GNOME Shell extension, and
+	the object there (objectAtScreenPoint). False when the extension does not say, which NVDA then does."""
+	import api
+	import platformFeatures
+	import ui
+	from logHandler import log
+
+	from linuxPlatform import shellWindows
+
+	feature = platformFeatures.Feature.POINTER_PLACE
+	try:
+		found = objectAtScreenPoint(*shellWindows.pointer())
+	except shellWindows.NotAvailable:
+		shellWindows.forget()
+		ui.message(platformFeatures.unavailableMessage(feature))
+		return False
+	# Whatever the application under the pointer raises: the mouse object stays as it was.
+	except Exception:  # noqa: BLE001
+		log.debugWarning("Finding the window under the pointer", exc_info=True)
+		return True
+	if found is not None:
+		api.setMouseObject(found[0])
+	return True
+
+
+def objectAtScreenPoint(x: int, y: int):
+	"""In a Wayland session, the object at x, y on the screen, as (object, x, y) with the point in the
+	space AT-SPI gives the object's positions in, which is its window's; None when no window AT-SPI has
+	is there. GNOME Shell's own objects, as its top bar, overview, quick settings and notifications, come
+	first, at the point itself; elsewhere the window under the point is found through Linda's GNOME Shell
+	extension, and the object in it from AT-SPI. One transparent to the mouse gives way to its nearest
+	ancestor that is not.
+
+	:raise shellWindows.NotAvailable: the extension does not answer.
+	"""
+	from linuxPlatform import shellWindows
+	from linuxPlatform.atspi import handler
+
+	shellFound = shellWindows.shellNodeAt(x, y)
+	if shellFound is not None:
+		# What the shell draws covers the windows there, as the overview covers them all.
+		shellObj = _shellObject(*shellFound)
+		return None if shellObj is None else (shellObj, x, y)
+	found = shellWindows.windowPoint(x, y)
+	if found is None:
+		return None
+	topLevel, windowX, windowY = found
+	node = handler._hitTest([topLevel], None, windowX, windowY)
+	if node is None:
+		return None
+	obj = handler.getObject(node)
+	# As NVDAObject.objectFromPoint has it on X: NVDA's own wx tree gives the item wx draws there.
+	redirectAt = getattr(obj, "objectFromPointRedirect", None)
+	redirect = redirectAt(windowX, windowY) if redirectAt else None
+	if redirect:
+		obj = redirect
+	while obj and obj.beTransparentToMouse:
+		obj = obj.parent
+	if not obj:
+		return None
+	return obj, windowX, windowY
+
+
+def _shellObject(node, stage, screenPanel):
+	"""The object GNOME Shell's node gives way to under the mouse, whose positions are the screen's; None
+	when everything up to the panel as large as the screen is transparent to it, where the shell names
+	nothing."""
+	from linuxPlatform.atspi import handler
+
+	obj = handler.getObject(node)
+	# The climb stops at the stage and the panel as large as the screen whether or not they are named, so
+	# that it never reaches the application above them.
+	while obj and getattr(obj, "node", None) not in (stage, screenPanel, None) and obj.beTransparentToMouse:
+		obj = obj.parent
+	if not obj or getattr(obj, "node", None) in (stage, screenPanel, None):
+		return None
+	return obj
+
+
+def _location(obj):
+	try:
+		return obj.location
+	except Exception:  # noqa: BLE001
+		return None
+
+
+def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
+	"""The place on the screen of x, y in obj's space: in a Wayland session that of the window obj is in,
+	found through Linda's GNOME Shell extension, and on X the screen's own.
+
+	:raise LookupError: obj is in no window GNOME Shell has, or has no place on the screen.
+	:raise PlaceUnavailable: the extension does not answer, or gives NVDA no access.
+	"""
+	if not displayServer.isWayland():
+		return x, y
+	import platformFeatures
+
+	from linuxPlatform import shellWindows
+
+	# A browse mode document's positions are those of the document it renders.
+	obj = getattr(obj, "rootNVDAObject", obj)
+	node = getattr(obj, "node", None)
+	if node is None:
+		# An object made from what its toolkit knows, such as an item of NVDA's own wx trees, is measured
+		# in the window of an AT-SPI object it gives its place in.
+		node = getattr(_location(obj), "window", None)
+	if node is None:
+		# Not an AT-SPI object, such as a Wine program's under Xwayland: its place is the screen's.
+		return x, y
+	try:
+		return shellWindows.screenPoint(node, x, y)
+	except shellWindows.NotAvailable:
+		shellWindows.forget()
+		raise PlaceUnavailable(
+			platformFeatures.unavailableMessage(platformFeatures.Feature.POINTER_PLACE)
+		) from None
 
 
 class Watcher:

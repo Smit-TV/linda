@@ -181,6 +181,26 @@ def toggleIntegerValue(
 	ui.message(msg)
 
 
+def _startCharacterCentre(info: textInfos.TextInfo):
+	"""The middle of the first character of info, where the mouse is moved to for it; None when it has no
+	location. Browse mode gives a control's whole box for each of its characters, so that the corner of
+	the box, its start's top left, was taken: on YouTube a point beside the control, its neighbour's or an
+	overlay's, and outside a rounded button."""
+	try:
+		character = info.copy()
+		character.collapse()
+		character.expand(textInfos.UNIT_CHARACTER)
+		rects = character.boundingRects
+	except (NotImplementedError, LookupError):
+		rects = None
+	if rects:
+		return rects[0].center
+	try:
+		return info.pointAtStart
+	except (NotImplementedError, LookupError):
+		return None
+
+
 class GlobalCommands(ScriptableObject):
 	"""Commands that are available at all times, regardless of the current focus."""
 
@@ -1343,11 +1363,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:NVDA+numpadDivide", "kb(laptop):NVDA+shift+m"),
 	)
 	def script_moveMouseToNavigatorObject(self, gesture: inputCore.InputGesture):
+		if not platformFeatures.isAvailableNow(Feature.POINTER_PLACE):
+			ui.message(platformFeatures.unavailableMessage(Feature.POINTER_PLACE))
+			return
 		reviewPosition = api.getReviewPosition()
-		try:
-			reviewPositionStartPoint = reviewPosition.pointAtStart
-		except (NotImplementedError, LookupError):
-			reviewPositionStartPoint = None
+		reviewPositionStartPoint = _startCharacterCentre(reviewPosition)
 
 		if (
 			reviewPositionStartPoint
@@ -1378,7 +1398,32 @@ class GlobalCommands(ScriptableObject):
 			x = left + (width // 2)
 			y = top + (height // 2)
 
+		from linuxPlatform import displayServer, pointer
+
+		# In a Wayland session positions are each window's own, and linda-keyd must move the pointer.
+		if not pointer.canSend():
+			ui.message(platformFeatures.WAYLAND_UNAVAILABLE_MESSAGE)
+			return
+		try:
+			x, y = pointer.navigatorScreenPoint(
+				reviewPosition.obj if reviewPositionStartPoint else api.getNavigatorObject(),
+				x,
+				y,
+			)
+		except pointer.PlaceUnavailable as e:
+			ui.message(str(e))
+			return
+		except LookupError:
+			log.debugWarning("Finding the navigator object's window on the screen", exc_info=True)
+			# Translators: Reported when the object has no location for the mouse to move to it.
+			ui.message(_("Object has no location"))
+			return
 		winUser.setCursorPos(x, y)
+		if displayServer.isWayland():
+			# NVDA does not follow the pointer there, and finds no object from a place on the screen: the
+			# mouse object is the navigator object the pointer was put on.
+			api.setMouseObject(api.getNavigatorObject())
+			return
 		mouseHandler.executeMouseMoveEvent(x, y)
 
 	@script(
@@ -1390,11 +1435,15 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:NVDA+numpadMultiply", "kb(laptop):NVDA+shift+n"),
 	)
 	def script_moveNavigatorObjectToMouse(self, gesture: inputCore.InputGesture):
+		if not platformFeatures.isAvailableNow(Feature.POINTER_PLACE):
+			ui.message(platformFeatures.unavailableMessage(Feature.POINTER_PLACE))
+			return
 		# Translators: Reported when attempting to move the navigator object to the object under mouse pointer.
 		ui.message(_("Move navigator object to mouse"))
 		from linuxPlatform import pointer
 
-		pointer.refreshMouseObject()
+		if not pointer.refreshMouseObject():
+			return
 		obj = api.getMouseObject()
 		# This script is available on the lock screen via getSafeScripts,
 		# as such observe the setNavigatorObject result to ensure
@@ -5372,8 +5421,8 @@ platformFeatures.hideUnsupportedScripts(
 		"mouseScrollDown": Feature.POINTER,
 		"mouseScrollLeft": Feature.POINTER,
 		"mouseScrollRight": Feature.POINTER,
-		"moveMouseToNavigatorObject": Feature.POINTER,
-		"moveNavigatorObjectToMouse": Feature.POINTER,
+		"moveMouseToNavigatorObject": Feature.POINTER_PLACE,
+		"moveNavigatorObjectToMouse": Feature.POINTER_PLACE,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
 		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,
 		"toggleMouseTextResolution": Feature.MOUSE_TRACKING,

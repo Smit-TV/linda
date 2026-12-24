@@ -23,6 +23,9 @@ class Feature(Enum):
 	MOUSE_TRACKING = auto()
 	#: Optical character recognition using the current display session.
 	CONTENT_RECOGNITION = auto()
+	#: Moving the pointer to the navigator object and the navigator object to the pointer, which in a
+	#: Wayland session needs Linda's GNOME Shell extension to say where windows and the pointer are.
+	POINTER_PLACE = auto()
 
 
 # These work through the X server, which in a Wayland session is Xwayland, if there is one: it sees
@@ -45,8 +48,40 @@ def isSupported(feature: Feature) -> bool:
 	return feature not in _UNSUPPORTED
 
 
+def isAvailableNow(feature: Feature) -> bool:
+	"""Whether a supported feature works at this moment: in a Wayland session the moves between the pointer
+	and the navigator object need Linda's GNOME Shell extension, which may come and go."""
+	if not isSupported(feature):
+		return False
+	if feature is Feature.POINTER_PLACE and displayServer.isWayland():
+		from linuxPlatform import shellWindows
+
+		return shellWindows.isAvailable()
+	return True
+
+
+#: Said by the moves between the pointer and the navigator object in a GNOME Wayland session without
+#: Linda's GNOME Shell extension.
+GNOME_EXTENSION_MESSAGE = (
+	"Not available in this Wayland session: Linda's GNOME Shell extension is not installed or not enabled."
+)
+#: Said by them when the extension answers, but gives nothing, as linda-keyd does not confirm NVDA to it.
+GNOME_ACCESS_MESSAGE = (
+	"Not available in this Wayland session: Linda's GNOME Shell extension did not give Linda access."
+)
+
+
 def unavailableMessage(feature: Feature) -> str:
-	"""What a command of feature says when it runs where the feature is unsupported."""
+	"""What a command of feature says when it runs where the feature is unsupported. The moves between the
+	pointer and the navigator object ask this as they run, as the extension may come and go."""
+	if (
+		feature is Feature.POINTER_PLACE
+		and displayServer.isWayland()
+		and displayServer.compositor() == "gnome"
+	):
+		from linuxPlatform import shellWindows
+
+		return GNOME_ACCESS_MESSAGE if shellWindows.isAvailable() else GNOME_EXTENSION_MESSAGE
 	return WAYLAND_UNAVAILABLE_MESSAGE
 
 

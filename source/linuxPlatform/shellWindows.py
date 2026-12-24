@@ -51,6 +51,13 @@ SHELL_TOOLKIT = "clutter"
 #: Meta.WindowType of a program's main windows: normal, dialog, modal dialog and utility. Its menus and
 #: tooltips are windows of their own to GNOME Shell too.
 _MAIN_WINDOW_TYPES = frozenset({0, 3, 4, 7})
+#: Names of the panels GNOME Shell 51 keeps programs' windows in, beneath what it draws of its own.
+_WINDOW_GROUP_NAMES = frozenset({"Window group", "Wayland window", "Wayland surface container"})
+#: Children of one of GNOME Shell's objects looked through for a point, at most: its app grid has one
+#: for each program, on every page.
+MAX_SHELL_CHILDREN = 1000
+#: Objects with no size, one in another, looked into for a point, at most.
+MAX_SIZELESS_DEPTH = 4
 
 
 @dataclasses.dataclass(frozen=True)
@@ -317,6 +324,72 @@ def _extents(node) -> tuple[int, int, int, int] | None:
 	except NodeGone:
 		return None
 	return tuple(extents) if extents else None
+
+
+def shellNodeAt(x: int, y: int):
+	"""GNOME Shell's own object deepest at x, y on the screen, such as an item of its top bar, its
+	overview, quick settings or notifications, with the shell's stage and the panel under it as large as
+	the screen, as (node, stage, screenPanel); None where the shell draws nothing of its own there, but
+	only the windows of programs, whose objects are their own accessibles'.
+
+	The point is looked for among each object's children, the uppermost first, which GNOME Shell lists
+	last. Its own answer to which child is at a point takes the first that holds it, the overview's
+	panel as large as the screen rather than the top bar above it; and the stage's own extents are not
+	where it is. The window group, where programs' windows are, is passed by.
+	"""
+	from linuxPlatform.atspi import handler
+	from linuxPlatform.atspi.client import NodeGone
+
+	c = _client()
+	for app in handler.applications():
+		try:
+			if c.isHung(app.busName) or c.toolkit(app) != SHELL_TOOLKIT:
+				continue
+			stages = c.children(app)
+		except NodeGone:
+			continue
+		for stage in stages:
+			chain = []
+			node = stage
+			try:
+				for _ in range(64):
+					node = _childAt(c, node, x, y)
+					if node is None:
+						break
+					chain.append(node)
+			except NodeGone:
+				continue
+			# Under GNOME Shell 51 a point over a program's window reaches only the panel as large as the
+			# screen.
+			if len(chain) >= 2:
+				return chain[-1], stage, chain[0]
+	return None
+
+
+def _childAt(c, node, x: int, y: int, depth: int = 0):
+	"""node's uppermost shown child holding x, y on the screen, not the window group; None for none.
+
+	A child with no size, as the layer GNOME Shell 51 keeps quick settings and the notification list in,
+	holds the point when something in it does."""
+	from linuxPlatform.atspi.client import NodeGone
+
+	children = c.children(node)[:MAX_SHELL_CHILDREN]
+	for child in reversed(children):
+		try:
+			# The client gives no extents for an object with no size.
+			extents = c.extents(child)
+			left, top, width, height = extents or (0, 0, 0, 0)
+			sizeless = width <= 0 and height <= 0
+			if not sizeless and not (left <= x < left + width and top <= y < top + height):
+				continue
+			if "showing" not in c.states(child) or c.name(child) in _WINDOW_GROUP_NAMES:
+				continue
+			if sizeless and (depth >= MAX_SIZELESS_DEPTH or _childAt(c, child, x, y, depth + 1) is None):
+				continue
+		except NodeGone:
+			continue
+		return child
+	return None
 
 
 def screenPoint(node, x: int, y: int) -> tuple[int, int]:

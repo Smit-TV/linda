@@ -461,8 +461,8 @@ def test_theClickCommandsAskAsTheyRunWhetherTheHelperMovesThePointer(tmp_path: P
 		commands.script_toggleRightMouseButton(None)
 		result["with"] = list(spoken)
 		result["sent"] = fake.sent
-		# The scroll commands and the move to the navigator object stay unavailable: no wheel, and no
-		# object has a place on the screen in a Wayland session.
+		# The scroll commands and the move to the navigator object stay unavailable: no wheel, and outside
+		# GNOME, with its Linda extension, no object has a place on the screen in a Wayland session.
 		spoken.clear()
 		commands.script_mouseScrollUp(None)
 		commands.script_moveMouseToNavigatorObject(None)
