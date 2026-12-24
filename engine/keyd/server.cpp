@@ -91,14 +91,14 @@ void Admitter::ask(Question question) {
 	cv.notify_one();
 }
 Fd listener(const std::string &path, bool systemd) {
-	auto pid = getenv("LISTEN_PID"), count = getenv("LISTEN_FDS");
-	if (systemd && pid && count && pid == std::to_string(getpid()) && std::string_view(count) == "1") {
-		Fd fd(3);
+	if (int inherited = systemd ? serviceFiles().listener : -1; inherited >= 0) {
+		Fd fd(inherited);
 		int type{};
 		socklen_t len = sizeof(type);
-		int flags = fcntl(3, F_GETFL);
-		if (getsockopt(3, SOL_SOCKET, SO_TYPE, &type, &len) < 0 || type != SOCK_SEQPACKET || flags < 0 ||
-			fcntl(3, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(3, F_SETFD, FD_CLOEXEC) < 0) {
+		int flags = fcntl(inherited, F_GETFL);
+		if (getsockopt(inherited, SOL_SOCKET, SO_TYPE, &type, &len) < 0 || type != SOCK_SEQPACKET ||
+			flags < 0 || fcntl(inherited, F_SETFL, flags | O_NONBLOCK) < 0 ||
+			fcntl(inherited, F_SETFD, FD_CLOEXEC) < 0) {
 			return {};
 		}
 		return fd;
