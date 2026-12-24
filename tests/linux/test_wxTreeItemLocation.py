@@ -111,6 +111,7 @@ def test_onWaylandTheMouseGoesToAnItemThroughItsPanelsWindow(tmp_path: Path):
 		asked = []
 		atspiClient.WindowExtents.window = property(lambda self: "panelWindow")
 		shellWindows.screenPoint = lambda node, x, y: asked.append(node) or (x + 390, y + 328)
+		pointer.desktopBounds = lambda: (0, 0, 1280, 1024)
 		item = Item(WindowRect.fromExtents(atspiClient.WindowExtents((10, 20, 100, 18), "panelNode")))
 		result = {
 			"item": list(pointer.navigatorScreenPoint(item, 60, 29)),
@@ -217,7 +218,7 @@ def test_onWaylandTheObjectUnderTheMouseIsRedirected(tmp_path: Path):
 		tree = Obj("tree view", item)
 		shellWindows.shellNodeAt = lambda x, y: None
 		shellWindows.windowPoint = lambda x, y: ("top", x - 800, y - 410)
-		handler._hitTest = lambda windows, active, x, y: "panel"
+		handler.nodeAtPointAtRest = lambda top, x, y: "panel"
 		handler.getObject = lambda node: tree
 		obj, x, y = pointer.objectAtScreenPoint(960, 497)
 		result = {"redirected": [obj.name, x, y], "asked": list(asked)}

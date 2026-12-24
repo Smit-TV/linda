@@ -413,6 +413,13 @@ def test_theMouseCommandsMoveThePointerThroughLindaKeydOnlyWithTheExtension(tmp_
 		result["expected"] = list(pointer.toHelperRange(390 + 150 + 175, 328 + 217 + 13, (0, 0, 1280, 1024)))
 		result["mouseObject"] = mouseObjects == [navigator]
 
+		# As YouTube's Skip navigation, which is above the screen until it has the focus.
+		Navigator.location = RectLTWH(16, -972, 128, 40)
+		commands.script_moveMouseToNavigatorObject(None)
+		result["offScreen"] = list(spoken)
+		result["sentOffScreen"] = len(fake.sent)
+		spoken.clear()
+
 
 		def denied(method, *args, **kwargs):
 			if method == "Get":
@@ -435,6 +442,9 @@ def test_theMouseCommandsMoveThePointerThroughLindaKeydOnlyWithTheExtension(tmp_
 	assert value["spoken"] == []
 	assert value["sent"] == [value["expected"]]
 	assert value["mouseObject"]
+	# The pointer is not put at the edge of the screen for it, on something else.
+	assert value["offScreen"] == ["Object has no location"]
+	assert value["sentOffScreen"] == 1
 	# The extension is there, and says no: neither that it is missing nor that the object has no place.
 	assert [text for text in value["withoutAccess"] if text.startswith("Not")] == [NO_ACCESS, NO_ACCESS]
 	assert value["sentWithoutAccess"] == 1
@@ -558,7 +568,7 @@ def test_theShellsOwnObjectsAreFoundUnderThePointerBeforeTheWindowsBeneath(tmp_p
 
 		windowsAsked = []
 		shellWindows.windowPoint = lambda x, y: windowsAsked.append([x, y]) or ("topLevel", x - 100, y - 50)
-		handler._hitTest = lambda windows, active, x, y: "inWindow"
+		handler.nodeAtPointAtRest = lambda window, x, y: "inWindow"
 		OBJECTS["inWindow"] = Obj(Node("text field", (0, 0, 1, 1), busName=":1.20"), False)
 		result = {}
 		# The overview open: the top bar above it, then its background over the windows.

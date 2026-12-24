@@ -496,7 +496,7 @@ def objectAtScreenPoint(x: int, y: int):
 	if found is None:
 		return None
 	topLevel, windowX, windowY = found
-	node = handler._hitTest([topLevel], None, windowX, windowY)
+	node = handler.nodeAtPointAtRest(topLevel, windowX, windowY)
 	if node is None:
 		return None
 	obj = handler.getObject(node)
@@ -539,7 +539,7 @@ def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
 	"""The place on the screen of x, y in obj's space: in a Wayland session that of the window obj is in,
 	found through Linda's GNOME Shell extension, and on X the screen's own.
 
-	:raise LookupError: obj is in no window GNOME Shell has, or has no place on the screen.
+	:raise LookupError: obj is in no window GNOME Shell has, or its place is off the screen.
 	:raise PlaceUnavailable: the extension does not answer, or gives NVDA no access.
 	"""
 	if not displayServer.isWayland():
@@ -559,12 +559,18 @@ def navigatorScreenPoint(obj, x: int, y: int) -> tuple[int, int]:
 		# Not an AT-SPI object, such as a Wine program's under Xwayland: its place is the screen's.
 		return x, y
 	try:
-		return shellWindows.screenPoint(node, x, y)
+		screenX, screenY = shellWindows.screenPoint(node, x, y)
 	except shellWindows.NotAvailable:
 		shellWindows.forget()
 		raise PlaceUnavailable(
 			platformFeatures.unavailableMessage(platformFeatures.Feature.POINTER_PLACE)
 		) from None
+	# YouTube keeps Skip navigation far above the screen until it has the focus: the pointer would stop at
+	# the edge, on something else.
+	left, top, width, height = desktopBounds()
+	if not (left <= screenX < left + width and top <= screenY < top + height):
+		raise LookupError("the object is off the screen")
+	return screenX, screenY
 
 
 class Watcher:

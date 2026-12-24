@@ -12,6 +12,8 @@ import harness
 import pytest
 
 CODE = """
+import time
+
 from linuxPlatform.atspi import handler
 
 
@@ -120,6 +122,25 @@ result = {
 	"control": at(908, 56, combo),
 	"guess": handler._isBareContainer(client, page.children[0]),
 }
+# Asked for a mouse at rest: its guess first, then the page's answer.
+asks = []
+
+
+def late(node, x, y):
+	if node is not top:
+		return None
+	asks.append((x, y))
+	return page.children[0] if len(asks) == 1 else voiceWrapper
+
+
+client.accessibleAtPoint = late
+result["atRest"] = [repr(handler.nodeAtPointAtRest(top, 1250, 36)), len(asks)]
+# Where only a container is there, it is asked again for a short while and no longer.
+client.accessibleAtPoint = lambda node, x, y: page.children[0] if node is top else None
+began = time.monotonic()
+result["onlyContainer"] = repr(handler.nodeAtPointAtRest(top, 1202, 56))
+result["waited"] = time.monotonic() - began
+del client.accessibleAtPoint
 client.toolkitName = "gtk"
 result["otherToolkit"] = at(185, 40, skipWrapper)
 """
@@ -148,3 +169,6 @@ def test_chromiumsUnnamedContainerGivesWayToTheControlAtThePoint(tmp_path: Path)
 	assert value["moreFromCard"] == "button More actions"
 	assert value["moreFromPreview"] == "button More actions"
 	assert value["otherToolkit"] == "section"
+	assert value["atRest"] == ["button Search with your voice", 2]
+	assert value["onlyContainer"] == "section"
+	assert 0.3 < value["waited"] < 2

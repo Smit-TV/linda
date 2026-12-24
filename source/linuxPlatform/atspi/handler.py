@@ -55,6 +55,10 @@ _POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cel
 _POINT_CONTAINER_ROLES = frozenset({"section", "panel", "filler", "landmark", "grouping", "document web"})
 #: Nodes looked at, at most, in looking past such an answer.
 MAX_POINT_SEARCH = 400
+#: Seconds between the asks for the object under a mouse at rest, and in which Chromium is asked again:
+#: it had the page's answer some 50 ms on, later on a busy page (nodeAtPointAtRest).
+POINT_REST_GAP = 0.1
+POINT_REST_SECONDS = 0.4
 #: Boxes looked in for the line that names an item of GTK 4 (_nameLineBeside): the answer, the box its caption
 #: is in and the item's own. An item's box has a few children, and one with more is not looked through.
 NAME_LINE_LEVELS = 3
@@ -1256,6 +1260,27 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 			node = _nameLineBeside(c, top, node, work) or _namedPastContainer(c, top, node)
 		return node
 	return None
+
+
+def nodeAtPointAtRest(top: Node, x: int, y: int) -> Node | None:
+	"""The deepest node at x, y in the window top, for a command, which can wait for it as moves of the
+	mouse cannot. Chromium answers at once with a guess from the boxes of its objects, and asks the page,
+	whose answer it gives when asked again: for YouTube's whole top bar the first was the page's own
+	section. It is asked a second time in any case, and while it gives an unnamed container, until
+	POINT_REST_SECONDS have passed."""
+	node = _hitTest([top], None, x, y)
+	c = client()
+	try:
+		if c.toolkit(top).lower() != CHROMIUM_TOOLKIT:
+			return node
+	except NodeGone:
+		return node
+	deadline = time.monotonic() + POINT_REST_SECONDS
+	while True:
+		time.sleep(POINT_REST_GAP)
+		node = _hitTest([top], None, x, y)
+		if node is None or not _isBareContainer(c, node) or time.monotonic() >= deadline:
+			return node
 
 
 def _passedAtPoint(c, node: Node, x: int, y: int, gtk4: bool) -> bool:
