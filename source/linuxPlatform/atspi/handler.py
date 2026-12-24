@@ -1264,9 +1264,27 @@ def _passedAtPoint(c, node: Node, x: int, y: int, gtk4: bool) -> bool:
 		role = c.role(node)
 		if not gtk4:
 			return False
-		return (role in _POINT_CONTAINER_ROLES and _isBareCover(c, node)) or not _holds(c, node, x, y)
+		return (
+			(role in _POINT_CONTAINER_ROLES and _isBareCover(c, node))
+			or not _holds(c, node, x, y)
+			or _isInClosedMenu(c, node)
+		)
 	except NodeGone:
 		return True
+
+
+def _isInClosedMenu(c, node: Node) -> bool:
+	"""Whether node is in a menu with no size. GTK 4's Files keeps the context menu of a file after it has
+	closed, and gives its items, which still say they are showing and where they were, for the points
+	they covered: Cut, for the file beneath. Only the menu itself has lost its size, which an open one has."""
+	for _ in range(64):
+		if c.role(node) == "menu" and not c.extents(node):
+			return True
+		parent = c.parent(node)
+		if parent is None:
+			return False
+		node = parent
+	return False
 
 
 def _namedPastContainer(c, top: Node, node: Node) -> Node:

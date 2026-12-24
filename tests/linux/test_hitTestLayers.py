@@ -62,6 +62,9 @@ class Client:
 	def children(self, node):
 		return node.children
 
+	def parent(self, node):
+		return node.parent
+
 	def role(self, node):
 		return node.role
 
@@ -194,15 +197,34 @@ folderBar = Node("Files", (0, 0, 1920, 1171), [Node("", (279, 0, 1642, 40), [fol
 
 
 class LabelBoxClient(Gtk4Client):
-	def parent(self, node):
-		return node.parent
-
 	def accessibleAtPoint(self, node, x, y):
 		return labelBox if node is folderBar else None
 
 
 client = LabelBoxClient()
 result["folderButton"] = repr(handler._hitTest([folderBar], None, 1100, 17))
+
+# The context menu of a file, which Files keeps once it has closed: the window gives its items for the points
+# they covered. They still say they are showing, and where they were; the menu alone has lost its size, and
+# its parent no longer lists it.
+script = Node("compile_strings.sh. File", (285, 46, 144, 133), role="table cell")
+grid = Node("Content View", (280, 46, 1640, 1125), [script], role="table")
+menuItem = Node("Cut", (303, 112, 250, 32), role="menu item")
+contextMenu = Node("", (300, 60, 268, 430), [Node("", (303, 67, 262, 416), [menuItem], role="panel")], role="menu")
+filesPanel = Node("", (280, 46, 1640, 1125), [grid, contextMenu], role="panel")
+filesWindow = Node("Scripts", (0, 0, 1920, 1171), [filesPanel])
+
+
+class ContextMenuClient(Gtk4Client):
+	def accessibleAtPoint(self, node, x, y):
+		return menuItem if node in (filesWindow, filesPanel, grid) else None
+
+
+client = ContextMenuClient()
+result["openMenu"] = repr(handler._hitTest([filesWindow], None, 357, 112))
+contextMenu.rect = None
+filesPanel.children.remove(contextMenu)
+result["closedMenu"] = repr(handler._hitTest([filesWindow], None, 357, 112))
 
 # NVDA's own wx tree under GTK 3: its window is an unnamed panel with no children, which the tree's
 # items are found in, and which is kept.
@@ -252,6 +274,9 @@ def test_aQtWindowsUppermostLayerHasThePointBeforeTheToolkitIsAsked(tmp_path: Pa
 	assert value["searchButton"] == "Search Current Folder"
 	# The box gives way to the button it is in.
 	assert value["folderButton"] == "tinyVocaForScreenReading"
+	# An open menu's item is what is at its point; a closed menu's gives way to the file beneath.
+	assert value["openMenu"] == "Cut"
+	assert value["closedMenu"] == "compile_strings.sh. File"
 	# Under GTK 3 an unnamed panel answered is kept: NVDA's own wx tree finds its items in it.
 	assert value["wxTree"] == " True"
 
