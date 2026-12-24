@@ -113,6 +113,12 @@ def _isStage(obj: NVDAObject) -> bool:
 
 
 class ShellObject(NVDAObject):
+	def _get_beTransparentToMouse(self) -> bool:
+		"""An unnamed object that is no control, such as the boxes and icons inside the top bar's buttons
+		and the text inside a label, has nothing of its own to say under the mouse: the named object or
+		control around it does."""
+		return not self.atspiName and self.role not in CONTROL_ROLES
+
 	def _get_states(self) -> set[controlTypes.State]:
 		states = super().states
 		if self.role not in CONTROL_ROLES:
@@ -242,6 +248,9 @@ class UnnamedPanel(NotificationActions):
 
 
 class NamedByContent(ShellObject):
+	#: Named by its labels, it is what the mouse is on.
+	beTransparentToMouse = False
+
 	def _get_name(self) -> str:
 		return super().name or _descendantText(self.node)
 
@@ -249,6 +258,9 @@ class NamedByContent(ShellObject):
 class ShellNotification(NotificationActions, DesktopNotification):
 	"""A GNOME Shell notification, spoken on alert as a banner and named by its descendant labels
 	when focused in the Super+V message list (issue #65)."""
+
+	#: Named by its labels, it is what the mouse is on.
+	beTransparentToMouse = False
 
 	def _get_name(self) -> str:
 		return super().name or self.notificationText
@@ -491,7 +503,8 @@ class AppModule(appModuleHandler.AppModule):
 			clsList.insert(0, Stage)
 		elif role == controlTypes.Role.PANEL and not obj.atspiName:
 			clsList.insert(0, UnnamedPanel)
-		elif role in ITEM_ROLES and not obj.atspiName:
+		elif (role in ITEM_ROLES or role == controlTypes.Role.TOGGLEBUTTON) and not obj.atspiName:
+			# Quick settings' toggles, Wi-Fi or Night Light, are named by their labels.
 			clsList.insert(0, NamedByContent)
 		elif role == controlTypes.Role.ALERT:
 			# The shell's notification is an unnamed object inside the stage, whose text is in its labels.

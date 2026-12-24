@@ -37,6 +37,52 @@ LEGACY_FOCUS_TOOLKITS = frozenset({"gtk", "gail"})
 GECKO_TOOLKIT = "gecko"
 #: Chromium's and Electron's ToolkitName in lower case.
 CHROMIUM_TOOLKIT = "chromium"
+#: The ToolkitName of GTK 4, as it gives it; GTK 3 gives "gtk".
+GTK4_TOOLKIT = "GTK"
+#: The toolkits, by their ToolkitName in lower case, whose own answer for the child at a point is the
+#: first child holding it, not the uppermost: Telegram's Qt gave a message of the chat beneath its dialog
+#: for the point of the dialog's Cancel button, the chat and the layer the dialog is in being siblings
+#: of one size. In those the uppermost shown child holding the point, which a toolkit lists last, is
+#: taken while there is one, and the toolkit is asked from there.
+UPPERMOST_CHILD_TOOLKITS = frozenset({"qt"})
+#: Children of a node looked through for a point, at most.
+MAX_POINT_CHILDREN = 500
+#: Raw roles of the items the uppermost child at a point is not looked for in.
+_POINT_ITEM_ROLES = frozenset({"list item", "table row", "tree item", "table cell"})
+#: Raw roles of the containers that, unnamed, Chromium's answer for a point is looked past: YouTube's
+#: top bar is fixed inside a container below it, whose box does not hold it, and Chromium gave the page's
+#: section for the point of its logo or Search, and an icon's own unnamed section once the page answered.
+_POINT_CONTAINER_ROLES = frozenset({"section", "panel", "filler", "landmark", "grouping", "document web"})
+#: Nodes looked at, at most, in looking past such an answer.
+MAX_POINT_SEARCH = 400
+#: Levels looked in for the control at such a point: the answer and its nearest ancestors, which a
+#: control beside it is in. Where nothing holding the point is found, their containers are looked in
+#: again, even where their boxes miss the point, when the answer is deeper than that below the document:
+#: YouTube's More actions button of a video stands out above the box of its container, into the video's
+#: card, which Chromium gives for its top.
+POINT_SEARCH_LEVELS = 5
+#: Nodes looked at, at most, in that looser search.
+MAX_POINT_LOOSE_SEARCH = 200
+#: Nodes one lookup of the object at a point looks at, at most, in all its searches together, the branches
+#: that miss included: each costs a call to the application, made on NVDA's main thread, and a wide tree
+#: would hold speech and keys back. Chromium's searches past a container fit in it.
+MAX_POINT_WORK = MAX_POINT_SEARCH + MAX_POINT_LOOSE_SEARCH + 200
+
+
+class _PointWork:
+	"""What one lookup of the object at a point may still look at."""
+
+	def __init__(self, limit: int = MAX_POINT_WORK) -> None:
+		self.left = limit
+
+	def take(self) -> bool:
+		"""Count one node looked at; False, and nothing counted, once the lookup has looked at its all."""
+		if self.left <= 0:
+			return False
+		self.left -= 1
+		return True
+
+
 #: The events that say an object has the focus, the state change only with detail1 set.
 _FOCUS_EVENTS = frozenset({"object:state-changed:focused", LEGACY_FOCUS_EVENT})
 
@@ -1142,8 +1188,10 @@ def _processAtPoint(x: int, y: int) -> int | None:
 
 
 def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node | None:
-	"""The deepest node at (x, y) in the first of windows that holds the point, the active one first."""
+	"""The deepest node at (x, y) in the first of windows that holds the point, the active one first: the
+	deepest found within MAX_POINT_WORK nodes looked at."""
 	c = client()
+	work = _PointWork()
 	if active is not None and active in windows:
 		windows = [active] + [w for w in windows if w != active]
 	for top in windows:
@@ -1156,16 +1204,313 @@ def _hitTest(windows: list[Node], active: Node | None, x: int, y: int) -> Node |
 		):
 			continue
 		node = top
+		try:
+			uppermostFirst = c.toolkit(top).lower() in UPPERMOST_CHILD_TOOLKITS
+		except NodeGone:
+			uppermostFirst = False
+		if uppermostFirst:
+			node = _uppermostDescendantAt(c, top, x, y, work)
+		try:
+			named = c.toolkit(top)
+		except NodeGone:
+			named = GECKO_TOOLKIT
+		toolkit = named.lower()
+		lookInside = toolkit not in (GECKO_TOOLKIT, CHROMIUM_TOOLKIT)
+		# GTK 4, which names itself "GTK" where GTK 3 says "gtk", answers for a point with what does not
+		# hold it, and its children are looked in first.
+		gtk4 = named == GTK4_TOOLKIT
 		for _ in range(64):
+			if not work.take():
+				break
 			try:
 				deeper = c.accessibleAtPoint(node, x, y)
+				# GTK 4's Files, showing icons, answers with an accessible already gone, which libatspi gives
+				# the role INVALID, or with a bare container covering its view: the shown children are
+				# looked in instead.
+				if (
+					deeper is not None
+					and deeper != node
+					and lookInside
+					and _passedAtPoint(c, deeper, x, y, gtk4)
+				):
+					deeper = None
+				# Telegram's Qt answers with the bare viewport inside its message field too.
+				if uppermostFirst and deeper is not None and _isBareCover(c, deeper):
+					deeper = None
+				if (deeper is None or deeper == node) and lookInside:
+					deeper = (gtk4 and _shownChildAt(c, node, x, y, work)) or _shownGrandchildAt(
+						c, node, x, y, work
+					)
 			except NodeGone:
 				deeper = None
 			if deeper is None or deeper == node:
 				break
 			node = deeper
+		if toolkit == CHROMIUM_TOOLKIT and _isBareContainer(c, node):
+			node = _controlPastContainer(c, top, node, x, y, work)
+		elif gtk4 and node != top:
+			node = _namedPastContainer(c, top, node)
 		return node
 	return None
+
+
+def _passedAtPoint(c, node: Node, x: int, y: int, gtk4: bool) -> bool:
+	"""Whether node, a toolkit's answer for x, y, is never what is there: an accessible already gone, and
+	in GTK 4 an unnamed container with no children, which covers what is, or one that does not hold the
+	point, as Files gave its path bar for the point of its search button. Elsewhere such a container may be
+	the control itself, as the window of NVDA's own wx trees under GTK 3, and Qt measures some objects
+	from their own corner, which hold no point of the window."""
+	try:
+		role = c.role(node)
+		if not gtk4:
+			return False
+		return (role in _POINT_CONTAINER_ROLES and _isBareCover(c, node)) or not _holds(c, node, x, y)
+	except NodeGone:
+		return True
+
+
+def _namedPastContainer(c, top: Node, node: Node) -> Node:
+	"""node, or where it is an unnamed container, its nearest ancestor below top that is none: GTK 4's
+	Files gives, for the point of its folder's button beside the button's label, the unnamed box the
+	label is in."""
+	try:
+		for _ in range(64):
+			if node == top or not _isBareContainer(c, node):
+				return node
+			parent = c.parent(node)
+			if parent is None:
+				return node
+			node = parent
+	except NodeGone:
+		pass
+	return node
+
+
+def _shownChildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | None:
+	"""The uppermost shown child of node holding x, y that is no bare cover, where the toolkit gave no
+	answer to use; None in an item, whose parts the toolkit alone knows, and where no child holds it."""
+	try:
+		if c.role(node) in _POINT_ITEM_ROLES:
+			return None
+		children = c.children(node)[:MAX_POINT_CHILDREN]
+	except NodeGone:
+		return None
+	for child in reversed(children):
+		if not work.take():
+			return None
+		try:
+			if _holds(c, child, x, y) and "showing" in c.states(child) and not _isBareCover(c, child):
+				return child
+		except NodeGone:
+			continue
+	return None
+
+
+def _isBareContainer(c, node: Node) -> bool:
+	try:
+		role = c.role(node)
+		return role in _POINT_CONTAINER_ROLES and (role == "document web" or not c.name(node))
+	except NodeGone:
+		return False
+
+
+def _holds(c, node: Node, x: int, y: int) -> bool:
+	extents = c.extents(node)
+	return (
+		bool(extents)
+		and extents[0] <= x < extents[0] + extents[2]
+		and extents[1] <= y < extents[1] + extents[3]
+	)
+
+
+def _controlPastContainer(c, top: Node, answer: Node, x: int, y: int, work: _PointWork) -> Node:
+	"""What is at x, y where the browser answered with answer, an unnamed container: the nearest ancestor
+	that is no unnamed container when answer holds nothing, below the web document; otherwise the deepest
+	shown node holding the point that is no unnamed container, looked for in answer, then in each of its
+	ancestors in turn up to the web document it is in, or to top when it is in none, through the uppermost
+	children holding it first, the last in the browser's order, and their siblings beneath where those
+	hold nothing more. answer when there is none.
+
+	On YouTube Chromium gave the unnamed wrapper of the Skip navigation or the voice search button, both
+	of its size, and the search box's container, whose edge is the Search button's beside it; the page's
+	top bar is fixed inside a container below it, so that it is not found from the document down."""
+	try:
+		# An icon, as the one of YouTube's logo or its Guide button, is an unnamed section with nothing in
+		# it, and the control holding it is what is at the point.
+		if _isBareCover(c, answer):
+			node = answer
+			for _ in range(64):
+				if node == top or c.role(node) == "document web":
+					break
+				if node != answer and not _isBareContainer(c, node):
+					return node
+				node = c.parent(node)
+				if node is None:
+					break
+	except NodeGone:
+		return answer
+	budget = [MAX_POINT_SEARCH]
+
+	def search(node: Node, skip: Node | None = None, loose: bool = False) -> Node | None:
+		"""loose: containers whose boxes miss the point are looked in too."""
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			return None
+		for child in reversed(children):
+			if budget[0] <= 0:
+				return None
+			if child == skip:
+				continue
+			if not work.take():
+				budget[0] = 0
+				return None
+			budget[0] -= 1
+			try:
+				holds = _holds(c, child, x, y)
+				if not holds and not (loose and _isBareContainer(c, child)):
+					continue
+				if "showing" not in c.states(child):
+					continue
+			except NodeGone:
+				continue
+			found = search(child, loose=loose)
+			if found is not None:
+				return found
+			try:
+				if holds and not _isBareContainer(c, child) and not _isBareCover(c, child):
+					return child
+			except NodeGone:
+				continue
+		return None
+
+	def ancestors() -> list[Node]:
+		"""answer and its ancestors up to the web document, or top."""
+		found = [answer]
+		try:
+			for _ in range(64):
+				node = found[-1]
+				if node == top or c.role(node) == "document web":
+					break
+				parent = c.parent(node)
+				if parent is None:
+					break
+				found.append(parent)
+		except NodeGone:
+			pass
+		return found
+
+	chain = ancestors()[:POINT_SEARCH_LEVELS]
+	searched = None
+	for node in chain:
+		found = search(node, searched)
+		if found is not None:
+			return found
+		if budget[0] <= 0:
+			break
+		searched = node
+	if len(chain) < POINT_SEARCH_LEVELS:
+		# An answer near the document, as Chromium's first one from its objects' boxes: the whole page
+		# would be looked through.
+		return answer
+	# Only the containers missing the point are new: those holding it were looked through already.
+	budget[0] = MAX_POINT_LOOSE_SEARCH
+	for node in chain:
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			continue
+		for child in reversed(children):
+			if budget[0] <= 0 or not work.take():
+				return answer
+			budget[0] -= 1
+			try:
+				if child in chain or _holds(c, child, x, y) or not _isBareContainer(c, child):
+					continue
+				if "showing" not in c.states(child):
+					continue
+			except NodeGone:
+				continue
+			found = search(child, loose=True)
+			if found is not None:
+				return found
+	return answer
+
+
+def _shownGrandchildAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node | None:
+	"""A shown grandchild of node holding x, y, the uppermost first, where the toolkit found no child
+	there: GTK 3 gives each page tab of a notebook the extents of its tab alone, and the page it holds
+	elsewhere, so GNOME Terminal's notebook answered nothing for a point of its terminal."""
+	for child in reversed(c.children(node)[:MAX_POINT_CHILDREN]):
+		if not work.take():
+			return None
+		try:
+			if "showing" not in c.states(child):
+				continue
+			grandchildren = c.children(child)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			continue
+		for grandchild in reversed(grandchildren):
+			if not work.take():
+				return None
+			try:
+				extents = c.extents(grandchild)
+				if not extents or not (
+					extents[0] <= x < extents[0] + extents[2] and extents[1] <= y < extents[1] + extents[3]
+				):
+					continue
+				if "showing" not in c.states(grandchild) or _isBareCover(c, grandchild):
+					continue
+			except NodeGone:
+				continue
+			return grandchild
+	return None
+
+
+def _isBareCover(c, node: Node) -> bool:
+	"""Whether node is unnamed and has no children: a cover or a viewport, never what is at a point."""
+	return not c.childCount(node) and not c.name(node)
+
+
+def _uppermostDescendantAt(c, node: Node, x: int, y: int, work: _PointWork) -> Node:
+	"""The deepest node below node reached through the uppermost shown child holding x, y at each step,
+	which is the last such child in the toolkit's order; node itself when none of its children holds it.
+
+	It stops at an item: Telegram gives each cell of a message or chat the whole item's extents, and
+	the toolkit knows which of an item's parts is at a point. An unnamed child with no children of its
+	own is a cover, passed by."""
+	for _ in range(64):
+		try:
+			if c.role(node) in _POINT_ITEM_ROLES:
+				return node
+		except NodeGone:
+			return node
+		try:
+			children = c.children(node)[:MAX_POINT_CHILDREN]
+		except NodeGone:
+			return node
+		for child in reversed(children):
+			if not work.take():
+				return node
+			try:
+				extents = c.extents(child)
+				if not extents or not (
+					extents[0] <= x < extents[0] + extents[2] and extents[1] <= y < extents[1] + extents[3]
+				):
+					continue
+				if "showing" not in c.states(child):
+					continue
+				if _isBareCover(c, child):
+					# A bare cover, as the one Telegram lays over its message bar or inside its message
+					# field, gives way to what is under it, and is never the object at the point.
+					continue
+			except NodeGone:
+				continue
+			node = child
+			break
+		else:
+			return node
+	return node
 
 
 def _safeChildren(node: Node) -> list[Node]:
