@@ -385,6 +385,7 @@ linuxPlatform/modalDialogs.py
 linuxPlatform/nvdaAddonStore.py
 linuxPlatform/ownGui.py
 linuxPlatform/pointer.py
+linuxPlatform/shellWindows.py
 linuxPlatform/posixLocale.py
 linuxPlatform/power.py
 linuxPlatform/processes.py

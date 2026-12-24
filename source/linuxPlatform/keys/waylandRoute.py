@@ -31,8 +31,9 @@ if TYPE_CHECKING:
 	from .desktopLayout import LayoutSnapshot
 	from .kernel import KernelKeySource
 
-#: Only Wayland requests the separate pointer device. The X11 route uses XTEST.
-WAYLAND_FEATURES = FEATURES | keydClient.FEATURE_POINTER
+#: Only Wayland requests the separate pointer device, as the X11 route uses XTEST, and confirms access to
+#: what only the compositor knows there.
+WAYLAND_FEATURES = FEATURES | keydClient.FEATURE_POINTER | keydClient.FEATURE_CONFIRM
 #: Losses of the helper within LOSS_SPAN seconds after which NVDA says the helper keeps stopping, and
 #: no more of them until the losses thin out again.
 LOSSES_TOO_MANY = 3
@@ -518,6 +519,11 @@ class WaylandRoute(RoutedKeySource):
 		if kernel is not None and self._isKernel and getattr(kernel, "canPoint", False):
 			return kernel
 		return None
+
+	def confirmAccess(self, value: bytes, timeout: float) -> bool:
+		"""Whether linda-keyd holds value as confirmed by NVDA, which it is capturing for."""
+		kernel = self._kernel
+		return kernel is not None and self._isKernel and kernel.confirmAccess(value, timeout)
 
 	def keyState(self, vkCode: int) -> int:
 		kernel = self._kernel

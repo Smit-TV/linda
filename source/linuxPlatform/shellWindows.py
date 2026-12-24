@@ -1,0 +1,406 @@
+"""Where windows and the pointer are on the screen in a GNOME Wayland session, as Linda's GNOME Shell
+extension (gnome-shell-extension/ in the source tree) tells it.
+
+In a Wayland session no program but the compositor knows where the windows are, and AT-SPI gives each
+object's place in its own window only (atspi.client.WindowExtents). GNOME Shell's own Introspect
+interface answers only the programs it trusts, and gives no window's place even then, so Linda asks the
+extension, which answers on GNOME Shell's name:
+
+	org.gnome.Shell /org/gnome/Shell/Extensions/Linda org.gnome.Shell.Extensions.Linda
+
+GetWindows gives every window GNOME Shell manages, the bottom of the stack first, and GetPointer the
+pointer's place, both in the desktop's logical pixels, which are those the absolute pointer linda-keyd
+moves is mapped onto. The extension answers them only to a program with access, which NVDA has while
+linda-keyd is capturing the keyboard for it (obtainAccess). Without the extension, or outside GNOME, nothing here answers and the commands
+that need it say why.
+
+A window's place in AT-SPI's space for it is found from its top-level accessible's own extents there,
+which match one of the rectangles GNOME Shell gives (spaceOrigin). Measured under GNOME Shell 51 by
+clicking a check box at the place found: GTK 4 and Firefox measure from the window as it is seen, its
+frame, and GTK 3 from the corner of the surface its shadows are drawn in, its buffer. Chromium's
+top-level is the size of its buffer and its document that of its frame, which agree with the same rule.
+"""
+
+import dataclasses
+import threading
+import time
+
+from logHandler import log
+
+from linuxPlatform import displayServer
+
+BUS_NAME = "org.gnome.Shell"
+OBJECT_PATH = "/org/gnome/Shell/Extensions/Linda"
+INTERFACE = "org.gnome.Shell.Extensions.Linda"
+PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties"
+#: Milliseconds GNOME Shell is waited for: it answers on its main loop, which draws the screen.
+TIMEOUT_MS = 500
+#: Seconds whether the extension answers is remembered, so that a command asked again soon after does
+#: not wait again, while one enabled or disabled since is noticed.
+AVAILABILITY_SECONDS = 5.0
+#: The extension's error for a caller without access.
+ACCESS_DENIED = "org.gnome.Shell.Extensions.Linda.Error.AccessDenied"
+#: Seconds linda-keyd is waited for to say it holds the value the extension gave.
+CONFIRM_SECONDS = 0.5
+#: Pixels a top-level's size may differ from its frame's and still be taken as the same rectangle:
+#: toolkits round fractional scales differently.
+SIZE_SLACK = 2
+#: The toolkit GNOME Shell's own objects are of: its top bar, overview, quick settings and notifications.
+#: They are on Clutter's stage, the whole screen, so their positions are the screen's, in either space.
+SHELL_TOOLKIT = "clutter"
+#: Meta.WindowType of a program's main windows: normal, dialog, modal dialog and utility. Its menus and
+#: tooltips are windows of their own to GNOME Shell too.
+_MAIN_WINDOW_TYPES = frozenset({0, 3, 4, 7})
+
+
+@dataclasses.dataclass(frozen=True)
+class ShellWindow:
+	id: int
+	pid: int
+	title: str
+	clientType: str
+	windowType: int
+	focused: bool
+	visible: bool
+	#: The window as it is seen: x, y, width and height on the screen.
+	frame: tuple[int, int, int, int]
+	#: The whole surface it draws, its shadows included.
+	buffer: tuple[int, int, int, int]
+	#: The part the program draws its own content in, the window manager's decorations left out.
+	client: tuple[int, int, int, int]
+
+	@classmethod
+	def fromVariant(cls, values: dict) -> "ShellWindow":
+		return cls(
+			id=int(values.get("id", 0)),
+			pid=int(values.get("pid", 0)),
+			title=str(values.get("title", "")),
+			clientType=str(values.get("clientType", "")),
+			windowType=int(values.get("windowType", 0)),
+			focused=bool(values.get("focused", False)),
+			visible=bool(values.get("visible", True)),
+			frame=tuple(values.get("frame", (0, 0, 0, 0))),
+			buffer=tuple(values.get("buffer", (0, 0, 0, 0))),
+			client=tuple(values.get("client", (0, 0, 0, 0))),
+		)
+
+	@property
+	def rects(self) -> tuple[tuple[int, int, int, int], ...]:
+		"""The frame, the buffer and the client rectangle, in the order a top-level is matched to them."""
+		return (self.frame, self.buffer, self.client)
+
+	def contains(self, x: int, y: int) -> bool:
+		left, top, width, height = self.frame
+		return left <= x < left + width and top <= y < top + height
+
+
+def sameSize(rect: tuple[int, ...], size: tuple[int, ...]) -> bool:
+	"""Whether rect, x, y, width and height, is of size, width and height, as near as toolkits round."""
+	return abs(rect[2] - size[0]) <= SIZE_SLACK and abs(rect[3] - size[1]) <= SIZE_SLACK
+
+
+class NotAvailable(Exception):
+	"""The extension does not answer: this is not GNOME, it is not installed or not enabled, or GNOME Shell
+	is busy."""
+
+
+class AccessDenied(NotAvailable):
+	"""The extension answers, but gives nothing to a program linda-keyd is not capturing the keyboard for."""
+
+
+_available: tuple[float, bool] | None = None
+#: One at a time: each value the extension gives out takes the place of the last.
+_accessLock = threading.Lock()
+
+
+#: Kept, as GLib closes the shared connection once nothing holds it, and the next one has another name on
+#: the bus: access is given to a name.
+_connection = None
+
+
+def _bus():
+	global _connection
+	from gi.repository import Gio
+
+	if _connection is None or _connection.is_closed():
+		_connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+	return _connection
+
+
+def _call(method: str, replyType: str, args=None, interface: str = INTERFACE):
+	from gi.repository import Gio, GLib
+
+	try:
+		reply = _bus().call_sync(
+			BUS_NAME,
+			OBJECT_PATH,
+			interface,
+			method,
+			args,
+			GLib.VariantType(replyType),
+			Gio.DBusCallFlags.NO_AUTO_START,
+			TIMEOUT_MS,
+			None,
+		)
+	except GLib.Error as e:
+		if Gio.DBusError.get_remote_error(e) == ACCESS_DENIED:
+			raise AccessDenied(e.message) from None
+		raise NotAvailable(e.message) from None
+	return reply.unpack()
+
+
+def obtainAccess() -> bool:
+	"""Prove to the extension that this is the program linda-keyd is capturing the keyboard for: the value
+	it gives this program goes to linda-keyd over the connection the keys come from, and the extension
+	asks linda-keyd about it. Whether it gave access.
+
+	:raise NotAvailable: the extension does not answer, or gives no values as linda-keyd is not there."""
+	from linuxPlatform import inputHook
+
+	with _accessLock:
+		(value,) = _call("RequestAccess", "(ay)")
+		if not inputHook.confirmAccess(bytes(value), CONFIRM_SECONDS):
+			return False
+		(granted,) = _call("CompleteAccess", "(b)")
+	return granted
+
+
+def _callWithAccess(method: str, replyType: str):
+	"""Call a method that needs access, getting it first where there is none: access ends whenever
+	linda-keyd lets go of the keyboard, and the extension does not give it back by itself."""
+	try:
+		return _call(method, replyType)
+	except AccessDenied:
+		if not obtainAccess():
+			raise
+	return _call(method, replyType)
+
+
+def isAvailable() -> bool:
+	"""Whether the extension answers in this session, which is asked at most every AVAILABILITY_SECONDS."""
+	global _available
+	if not displayServer.isWayland() or displayServer.compositor() != "gnome":
+		return False
+	now = time.monotonic()
+	if _available is not None and now - _available[0] < AVAILABILITY_SECONDS:
+		return _available[1]
+	from gi.repository import GLib
+
+	try:
+		_call("Get", "(v)", GLib.Variant("(ss)", (INTERFACE, "Version")), PROPERTIES_INTERFACE)
+		answered = True
+	except NotAvailable as e:
+		log.debug(f"Linda's GNOME Shell extension does not answer: {e}")
+		answered = False
+	_available = (now, answered)
+	return answered
+
+
+def forget() -> None:
+	"""Ask again whether the extension answers the next time it is needed."""
+	global _available
+	_available = None
+
+
+def windows() -> list[ShellWindow]:
+	"""Every window GNOME Shell manages, the bottom of the stack first."""
+	(found,) = _callWithAccess("GetWindows", "(aa{sv})")
+	return [ShellWindow.fromVariant(values) for values in found]
+
+
+def pointer() -> tuple[int, int]:
+	"""Where the pointer is on the screen."""
+	x, y = _callWithAccess("GetPointer", "(ii)")
+	return x, y
+
+
+def matchWindow(
+	candidates: list[ShellWindow],
+	pid: int,
+	title: str,
+	size: tuple[int, int] | None,
+) -> ShellWindow | None:
+	"""The window of process pid that is the top-level accessible titled title, of size, or None.
+
+	A process may have several: one of the same title is preferred, then one of the same size, then a main
+	window to a menu or a tooltip, then the focused one, then the visible one, then the uppermost."""
+	ours = [window for window in candidates if window.pid == pid]
+	if not ours:
+		return _matchSandboxedWindow(candidates, title, size)
+
+	def sizeMatches(window: ShellWindow) -> bool:
+		return size is not None and any(sameSize(rect, size) for rect in window.rects)
+
+	# Uppermost last, so that max picks it among equals.
+	ranked = max(
+		enumerate(ours),
+		key=lambda item: (
+			bool(title) and item[1].title == title,
+			sizeMatches(item[1]),
+			item[1].windowType in _MAIN_WINDOW_TYPES,
+			item[1].focused,
+			item[1].visible,
+			item[0],
+		),
+	)
+	return ranked[1]
+
+
+def _matchSandboxedWindow(
+	candidates: list[ShellWindow],
+	title: str,
+	size: tuple[int, int] | None,
+) -> ShellWindow | None:
+	"""The window of a top-level whose process GNOME Shell has no window of, as a Flatpak program's: it
+	reaches AT-SPI through the sandbox's xdg-dbus-proxy, whose process is not the program's. The window is
+	then the only visible one of the same title and size, or of the same title alone; None when no visible
+	window, or more than one, has them, rather than one that might put the pointer over another program's.
+	A hidden window is never taken: the pointer would be over whatever covers it."""
+	if not title:
+		return None
+	titled = [window for window in candidates if window.visible and window.title == title]
+	sized = [
+		window for window in titled if size is not None and any(sameSize(rect, size) for rect in window.rects)
+	]
+	if sized:
+		return sized[0] if len(sized) == 1 else None
+	return titled[0] if len(titled) == 1 else None
+
+
+def spaceOrigin(window: ShellWindow, topLevel: tuple[int, int, int, int] | None) -> tuple[int, int]:
+	"""Where on the screen the corner of the space AT-SPI gives window's positions in is.
+
+	topLevel is the top-level accessible's own x, y, width and height in that space, which is one of the
+	window's rectangles where it is as large as one, and the space's corner is then as far from that
+	rectangle's as the top-level says: GTK 4 and Firefox measure from the frame, GTK 3 from the buffer, its
+	top-level at 0, 0, and Chromium from 10 pixels out from the corner of its buffer, its top-level at 10,
+	10 (under GNOME Shell 51). Where it is smaller than the frame, it is the content under a title bar the
+	program or GNOME Shell draws, as wide as the side borders on the left, the right and the bottom.
+	"""
+	frameX, frameY, frameWidth, frameHeight = window.frame
+	if topLevel is None:
+		return frameX, frameY
+	x, y, width, height = topLevel
+	for rect in window.rects:
+		if sameSize(rect, (width, height)):
+			return rect[0] - x, rect[1] - y
+	left = top = 0
+	if 0 < width < frameWidth and 0 < height < frameHeight:
+		left = (frameWidth - width) // 2
+		top = max(frameHeight - height - left, 0)
+	return frameX + left - x, frameY + top - y
+
+
+def toScreen(origin: tuple[int, int], x: int, y: int) -> tuple[int, int]:
+	return origin[0] + x, origin[1] + y
+
+
+def windowAt(candidates: list[ShellWindow], x: int, y: int) -> ShellWindow | None:
+	"""The uppermost visible window at x, y on the screen."""
+	for window in reversed(candidates):
+		if window.visible and window.contains(x, y):
+			return window
+	return None
+
+
+def _client():
+	from linuxPlatform.atspi import client
+
+	return client.client
+
+
+def _extents(node) -> tuple[int, int, int, int] | None:
+	from linuxPlatform.atspi.client import NodeGone
+
+	try:
+		extents = _client().extents(node)
+	except NodeGone:
+		return None
+	return tuple(extents) if extents else None
+
+
+def screenPoint(node, x: int, y: int) -> tuple[int, int]:
+	"""The place on the screen of x, y in the space AT-SPI gives node's positions in, which is its
+	top-level window's, or the screen itself for GNOME Shell's own objects.
+
+	:raise LookupError: node is in no window GNOME Shell has.
+	:raise NotAvailable: the extension does not answer.
+	"""
+	from linuxPlatform.atspi.client import NodeGone
+
+	c = _client()
+	try:
+		if c.toolkit(node) == SHELL_TOOLKIT:
+			return x, y
+		topLevel = c.topLevel(node)
+		if topLevel is None:
+			raise LookupError("the object is in no window")
+		pid = c.processID(topLevel)
+		title = c.name(topLevel)
+	except NodeGone as e:
+		raise LookupError(str(e)) from None
+	extents = _extents(topLevel)
+	window = matchWindow(windows(), pid, title, extents[2:] if extents else None)
+	if window is None:
+		raise LookupError(f"GNOME Shell has no window of process {pid}")
+	return toScreen(spaceOrigin(window, extents), x, y)
+
+
+def windowPoint(x: int, y: int):
+	"""The top-level accessible uppermost at x, y on the screen, and the point in the space AT-SPI gives
+	its positions in, as (node, x, y); None when no window there is one AT-SPI has. A menu, popup or
+	tooltip window is one AT-SPI has only when a top-level of its program has its title or size.
+
+	:raise NotAvailable: the extension does not answer.
+	"""
+	from linuxPlatform.atspi import handler
+	from linuxPlatform.atspi.client import NodeGone
+
+	shown = windows()
+	window = windowAt(shown, x, y)
+	if window is None:
+		return None
+	c = _client()
+	candidates = []
+	# Programs whose process has no window, as a Flatpak program's xdg-dbus-proxy: looked through for a
+	# top-level of the window's title when no program's process is the window's.
+	sandboxed = []
+	windowProcesses = {shownWindow.pid for shownWindow in shown}
+	for app in handler.applications():
+		try:
+			if c.isHung(app.busName):
+				continue
+			pid = c.processID(app)
+			if pid == window.pid:
+				candidates.extend(c.children(app))
+			elif pid not in windowProcesses:
+				sandboxed.append(app)
+		except NodeGone:
+			continue
+	if not candidates and window.title:
+		for app in sandboxed:
+			try:
+				candidates.extend(node for node in c.children(app) if c.name(node) == window.title)
+			except NodeGone:
+				continue
+
+	def rank(node) -> tuple[bool, bool, bool]:
+		try:
+			name = c.name(node)
+			states = c.states(node)
+		except NodeGone:
+			return (False, False, False)
+		extents = _extents(node)
+		size = extents[2:] if extents else None
+		sizeMatches = size is not None and any(sameSize(rect, size) for rect in window.rects)
+		return (bool(name) and name == window.title, sizeMatches, "active" in states)
+
+	if not candidates:
+		return None
+	topLevel = max(candidates, key=rank)
+	if window.windowType not in _MAIN_WINDOW_TYPES and not any(rank(topLevel)[:2]):
+		# A menu or popup of the program that it gives AT-SPI nothing for, as Telegram's context menu of a
+		# message: its main window's objects are not under the point.
+		return None
+	origin = spaceOrigin(window, _extents(topLevel))
+	return topLevel, x - origin[0], y - origin[1]

@@ -600,6 +600,9 @@ class KernelKeySource:
 		self._pointPosition: tuple[int, int] | None = None
 		self._pointerDown: frozenset[int] = frozenset()
 		self._pointHeld: set[int] = set()
+		#: By tag, on the source's own thread: who to tell whether the helper holds a confirmed value.
+		self._confirming: dict[int, Callable[[bool], None]] = {}
+		self._confirmTag = 0
 
 	def start(
 		self,
@@ -1088,6 +1091,37 @@ class KernelKeySource:
 		if not self._stopping:
 			for callback in callbacks:
 				self._tell(callback, False)
+
+	def confirmAccess(self, value: bytes, timeout: float) -> bool:
+		"""Confirm value to the helper and wait, at most timeout seconds, for it to say it holds it. Only
+		then may the one who gave value ask the helper, on another connection, which could overtake this one.
+		Not from the source's own thread, which reads the answer."""
+		answered = threading.Event()
+		held = False
+
+		def answer(outcome: bool) -> None:
+			nonlocal held
+			held = outcome
+			answered.set()
+
+		def send() -> None:
+			if not self._welcome.features & keydClient.FEATURE_CONFIRM or not self._holding:
+				answer(False)
+				return
+			self._confirmTag = self._confirmTag % 0xFFFFFFFF + 1
+			self._confirming[self._confirmTag] = answer
+			if not self._send(keydClient.confirm(self._confirmTag, value)):
+				self._forgetConfirming()
+
+		if self._lost or self._stopping:
+			return False
+		self._post(send)
+		return answered.wait(timeout) and held
+
+	def _forgetConfirming(self) -> None:
+		waiting, self._confirming = self._confirming, {}
+		for answer in waiting.values():
+			answer(False)
 
 	def _currentLockKeys(self) -> dict[int, int]:
 		if self._environment is not None:
@@ -1787,6 +1821,7 @@ class KernelKeySource:
 				self._releaseAll()
 				self._lost = True
 				self._forgetPointer()
+				self._forgetConfirming()
 			try:
 				self._sock.close()
 			except OSError:
@@ -1903,6 +1938,9 @@ class KernelKeySource:
 					self._tell(self._environment.noteVirtual, status)
 			case keydClient.Pointed():
 				self._onPointed(message, now)
+			case keydClient.Confirmed():
+				if (answer := self._confirming.pop(message.tag, None)) is not None:
+					answer(message.outcome == keydClient.CONFIRMED_HELD)
 			case keydClient.ControllerInput():
 				if self._onControllerInput is not None:
 					try:
@@ -1919,6 +1957,7 @@ class KernelKeySource:
 		emergency = reason == keydClient.RELEASED_EMERGENCY
 		self._releaseAll(dropUndecided=emergency)
 		self._forgetPointer()
+		self._forgetConfirming()
 		if reason in (keydClient.RELEASED_BACKGROUND, keydClient.RELEASED_SESSION_UNKNOWN):
 			# It captures again by itself once this session is in front again, before which no key of
 			# this session's comes anywhere, or once logind says which session is; meanwhile the keys
@@ -1937,6 +1976,7 @@ class KernelKeySource:
 		self._lost = True
 		self._holding = False
 		self._forgetPointer()
+		self._forgetConfirming()
 		self._virtualReady = False
 		if self._environment is not None:
 			self._detach()

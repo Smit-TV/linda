@@ -376,6 +376,13 @@ def pointerSource():
 	return getSource() if getSource is not None else None
 
 
+def confirmAccess(value: bytes, timeout: float) -> bool:
+	"""Tell linda-keyd that value was given to NVDA, so that who gave it can ask there whether NVDA is the
+	program the keyboard is captured for; whether linda-keyd holds it."""
+	confirm = getattr(_source, "confirmAccess", None)
+	return confirm is not None and confirm(value, timeout)
+
+
 def holdsKeyboard() -> bool:
 	"""Whether NVDA holds the keyboard now, for input help or for another computer: the window that had
 	the keyboard says it is inactive until NVDA lets go."""
