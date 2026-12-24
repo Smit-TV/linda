@@ -13,6 +13,7 @@ counted by their roles only, and only in small containers.
 
 import os
 import re
+import time
 from typing import ClassVar
 
 import api
@@ -1523,25 +1524,33 @@ class WebKitEditor(AtSpi):
 	def _get_states(self) -> set[State]:
 		return super().states | {State.EDITABLE, State.MULTILINE}
 
-	#: Whether this, the body, took the focus from the paragraph that stood for it.
-	_wasStoodFor = False
+	#: The start of the previous paragraph's focus, only for the next handoff within this editor.
+	_replacingFocusFrom: float | None = None
+	_focusedAt: float = 0.0
 
 	def event_loseFocus(self) -> None:
 		following = eventHandler.lastQueuedFocusObject
-		if isinstance(following, WebKitEditor) and following.atspiParentNode == self.atspiParentNode:
-			following._wasStoodFor = True
+		if (
+			isinstance(following, WebKitEditor)
+			and following is not self
+			and self.atspiParentNode is not None
+			and following.atspiParentNode == self.atspiParentNode
+		):
+			following._replacingFocusFrom = self._focusedAt
 		super().event_loseFocus()
 
 	def event_gainFocus(self) -> None:
+		self._focusedAt = time.monotonic()
 		self._beforeCaret = self._readBeforeCaret()
 		super().event_gainFocus()
 
 	def reportFocus(self) -> None:
-		if not self._wasStoodFor:
+		previous, self._replacingFocusFrom = self._replacingFocusFrom, None
+		if previous is None:
 			super().reportFocus()
-			return
-		# The key that moved the caret is answered, and not the focus, which the user has had here.
-		if not typedChars.lastKeyTyped():
+		elif typedChars.nonTypingKeySince(previous):
+			# The body can arrive a pump after the paragraph, before the user moves at all.
+			# Read a new caret position, but leave the opening line and typing echo alone.
 			self._speakAtCaret(textInfos.UNIT_LINE)
 
 	def event_caret(self) -> None:

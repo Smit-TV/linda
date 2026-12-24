@@ -817,3 +817,46 @@ def test_simpleReviewSkipsCyclesAndLongRunsOfLayoutObjects(tmp_path: Path):
 	)
 	done.assertClean()
 	assert done.value
+
+
+def test_webkitFocusHandoffOnlySpeaksANewMove(tmp_path: Path):
+	"""A late body can replace the paragraph with or without a movement since its announcement."""
+	done = harness.runChild(
+		tmp_path,
+		"""
+		import time
+		from types import SimpleNamespace
+		from unittest.mock import Mock, patch
+
+		import eventHandler
+		from NVDAObjects.AtSpi import AtSpi, WebKitEditor
+		from linuxPlatform.atspi import typedChars
+
+		def handoff(moved=False, typing=False):
+			paragraph = object.__new__(WebKitEditor)
+			body = object.__new__(WebKitEditor)
+			paragraph.atspiParentNode = body.atspiParentNode = object()
+			body._speakAtCaret = Mock()
+			key = SimpleNamespace(typing=typing, text=" ", time=time.monotonic())
+			with patch.object(typedChars, "_lastKeyDown", return_value=key), \
+				patch.object(AtSpi, "event_gainFocus"), patch.object(AtSpi, "event_loseFocus"), \
+				patch.object(AtSpi, "reportFocus") as report, patch.object(WebKitEditor, "_readBeforeCaret"):
+				paragraph.event_gainFocus()
+				if moved or typing:
+					key.time = time.monotonic()
+				eventHandler.lastQueuedFocusObject = body
+				paragraph.event_loseFocus()
+				body.event_gainFocus()
+				body.reportFocus()
+				onTransfer = [report.call_count, body._speakAtCaret.call_count]
+				# A later return from another control should announce the field again.
+				body.event_gainFocus()
+				body.reportFocus()
+				return [onTransfer, report.call_count]
+
+		result = [handoff(), handoff(moved=True), handoff(typing=True)]
+		""",
+		prepare="config",
+	)
+	done.assertClean()
+	assert done.value == [[[0, 0], 1], [[0, 1], 1], [[0, 0], 1]]
