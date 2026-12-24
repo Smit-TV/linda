@@ -250,12 +250,33 @@ except RuntimeError:
 	assert done.value == [0, 0, 3, 6, 2, "absent"]
 
 
+BATCH_EDITOR_CHILD = (
+	EDITOR_CHILD
+	+ """
+from unittest.mock import Mock
+
+client = StandIn()
+chromium.handler.client = lambda: client
+chromium.MIN_BATCH_PARAGRAPHS = 2
+children = [first, second]
+texts[root] = chromium.EMBEDDED_OBJECT * len(children)
+client.childAt = lambda node, index: children[index]
+client.characterCount = lambda node: len(texts[node])
+client.attributes = lambda node: {"display": "block"}
+byKey = {node.key: node for node in children}
+chromium.accessibleFor.nodeFor = lambda *key: byKey[key]
+chromium.batch.children = lambda targets, timeout: [[node.key for node in children]]
+chromium.batch.texts = Mock(side_effect=lambda keys, timeout: [texts[byKey[key]] for key in keys])
+chromium.batch.displays = lambda keys, timeout: ["block"] * len(keys)
+"""
+)
+
+
 def test_editorReusesUnchangedParagraphsAndReadsLivePositions(tmp_path: Path):
 	code = (
-		EDITOR_CHILD
+		BATCH_EDITOR_CHILD
 		+ """
 from types import SimpleNamespace
-from unittest.mock import Mock
 from NVDAObjects.behaviors import EditableTextWithAutoSelectDetection
 
 class Editor(chromium.ChromiumRichTextEditor, EditableTextWithAutoSelectDetection):
@@ -265,23 +286,12 @@ editor = object.__new__(Editor)
 editor._propertyCache = {}
 editor.node = root
 chromium.api.getFocusObject = lambda: editor
-client = StandIn()
-chromium.handler.client = lambda: client
-chromium.MIN_BATCH_PARAGRAPHS = 2
-children = [first, second]
-texts.update({root: chromium.EMBEDDED_OBJECT * 2, first: "one", second: "two"})
+texts.update({first: "one", second: "two"})
 offsets = {root: 0, first: 1, second: -1}
 client.caretOffset = Mock(side_effect=offsets.get)
-client.childAt = lambda node, index: children[index]
 client.parent = lambda node: root
-client.attributes = lambda node: {"display": "block"}
 client.interfaces = lambda node: {"Text", "Document"}
 client.node = lambda node: node
-byKey = {node.key: node for node in children}
-chromium.accessibleFor.nodeFor = lambda *key: byKey[key]
-chromium.batch.children = lambda targets, timeout: [[node.key for node in children]]
-chromium.batch.texts = Mock(side_effect=lambda keys, timeout: [texts[byKey[key]] for key in keys])
-chromium.batch.displays = lambda keys, timeout: ["block"] * len(keys)
 original = editor.editorText
 assert editor.editorText is original
 assert original.caret() == 1
@@ -325,24 +335,45 @@ result = True
 	assert done.value is True
 
 
+def test_editorParagraphsAfterLiteralTextInAQuotation(tmp_path: Path):
+	code = (
+		BATCH_EDITOR_CHILD
+		+ """
+quote = Node(root.busName, "/quote", None)
+static = Node(root.busName, "/static", None)
+texts.update({root: chromium.EMBEDDED_OBJECT, quote: "lead" + texts[root], first: "one", second: "two"})
+offsets = {root: 0, quote: 4, first: -1, second: -1}
+client.caretOffset = offsets.get
+chromium._linkedChild = lambda node, offset: quote if node == root else (first if offset == 4 else second)
+chromium.batch.children = lambda targets, timeout: [[static.key, first.key, second.key]]
+chromium.batch.roles = lambda keys, timeout: [chromium.Atspi.Role.STATIC] + [chromium.Atspi.Role.SECTION] * 2
+cache = chromium._ParagraphCache()
+editor = chromium.EditorText(root, cache)
+chromium.batch.texts.assert_called_once()
+assert chromium.batch.texts.call_args.args[0] == [first.key, second.key]
+assert editor.text == "lead\\none\\ntwo"
+
+# Chromium reports the same parent offset on the two sides of the break.
+assert editor.caret() == 4
+offsets[first] = 0
+assert editor.caret() == 5
+offsets.update({quote: 5, first: -1, second: 2})
+assert chromium.EditorText(root, cache).caret() == 11
+result = chromium.batch.texts.call_count
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == 1
+
+
 def test_editorFallsBackOnlyForTheMissingParagraph(tmp_path: Path):
 	code = (
-		EDITOR_CHILD
+		BATCH_EDITOR_CHILD
 		+ """
-from unittest.mock import Mock
-
-client = StandIn()
-chromium.handler.client = lambda: client
-chromium.MIN_BATCH_PARAGRAPHS = 2
-texts[root] = chromium.EMBEDDED_OBJECT * 2
 client.caretOffset = lambda node: 1
-client.attributes = lambda node: {"display": "block"}
-client.characterCount = lambda node: len(texts[node])
 client.text = Mock(wraps=client.text)
-chromium.batch.children = lambda targets, timeout: [[first.key, second.key]]
 chromium.batch.texts = lambda keys, timeout: [texts[first], chromium.batch.UNANSWERED]
-chromium.batch.displays = lambda keys, timeout: ["block", "block"]
-chromium.accessibleFor.nodeFor = lambda *key: first
 editor = chromium.EditorText(root, chromium._ParagraphCache())
 assert [entry.args[0] for entry in client.text.call_args_list] == [root, second]
 result = editor.text

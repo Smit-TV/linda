@@ -122,11 +122,15 @@ class _ParagraphCache:
 	"""Paragraphs of a focused editor, keyed by their AT-SPI identity, never by their position."""
 
 	def __init__(self) -> None:
+		self._container: Node | None = None
 		#: In child order. Discarding any entry forces a fresh GetChildren on the next read.
 		self._known: dict[tuple[str, str], _Paragraph] = {}
 
 	def discard(self, node: Node) -> None:
-		self._known.pop(node.key, None)
+		if node == self._container:
+			self._known.clear()
+		else:
+			self._known.pop(node.key, None)
 
 	def _fetch(self, keys: list[tuple[str, str]]) -> None:
 		"""Ask only for new and changed paragraphs. A missing reply takes the usual hyperlink path."""
@@ -143,19 +147,26 @@ class _ParagraphCache:
 				self._known[key] = _Paragraph(child, text, not display.startswith("inline"))
 
 	def read(self, root: Node, text: str) -> list[_Paragraph | None] | None:
-		"""Only the all-embedded case has one child per character, in order. A move can arrive
-		before its edit event, so always check the current paragraph's identity and text.
+		"""Read the children in embedded-character order. When there is also literal text,
+		Chromium exposes that same text as static children, which have no embedded character.
+		A move can precede its edit event, so always check the current paragraph and its text.
 		"""
-		if len(text) < MIN_BATCH_PARAGRAPHS or text.count(EMBEDDED_OBJECT) != len(text):
+		count = text.count(EMBEDDED_OBJECT)
+		if count < MIN_BATCH_PARAGRAPHS:
 			self._known.clear()
 			return None
+		if root != self._container:
+			self._container = root
+			self._known.clear()
 		client = handler.client()
 		try:
-			index = client.caretOffset(root)
-			if len(self._known) == len(text) and 0 <= index <= len(text):
+			offset = client.caretOffset(root)
+			if not 0 <= offset < len(text) or text[offset] != EMBEDDED_OBJECT:
+				offset = text.index(EMBEDDED_OBJECT)
+			index = text.count(EMBEDDED_OBJECT, 0, offset)
+			if len(self._known) == count:
 				paragraphs = list(self._known.values())
-				index = min(index, len(text) - 1)
-				child = client.childAt(root, index)
+				child = client.childAt(root, index) if count == len(text) else _linkedChild(root, offset)
 				if child == paragraphs[index].node:
 					paragraphs[index] = self._known[child.key] = _Paragraph(
 						child, client.text(child), _isBlock(child)
@@ -164,12 +175,15 @@ class _ParagraphCache:
 		except NodeGone:
 			return None
 
-		(children,) = batch.children([root.key], TIMEOUT_MS / 1000)
-		if not children or len(children) != len(text) or len(set(children)) != len(children):
+		timeout = TIMEOUT_MS / 1000
+		(children,) = batch.children([root.key], timeout)
+		if children and len(children) > count:
+			roles = batch.roles(children, timeout)
+			children = [key for key, role in zip(children, roles) if role != Atspi.Role.STATIC]
+		if not children or len(children) != count or len(set(children)) != count or root.key in children:
 			self._known.clear()
 			return None
-		if 0 <= index < len(children):
-			self._known.pop(children[index], None)
+		self._known.pop(children[index], None)
 		# Bound each batch and stop fetching once the ordinary text alone reaches the read limit.
 		paragraphs = []
 		length = 0
@@ -238,7 +252,9 @@ class EditorText:
 		if EMBEDDED_OBJECT not in text or depth >= MAX_DEPTH:
 			self._append(text, node, 0)
 			return
-		paragraphs = cache.read(node, text) if cache else None
+		# A single wrapper, such as a quotation, can hold all the paragraphs.
+		inside = cache if text == EMBEDDED_OBJECT else None
+		paragraphs = cache.read(node, text) if cache and inside is None else None
 		children = None
 		runStart = 0
 		index = 0
@@ -251,7 +267,7 @@ class EditorText:
 				continue
 			self._append(text[runStart:offset], node, runStart)
 			runStart = offset + 1
-			paragraph = paragraphs[offset] if paragraphs and offset < len(paragraphs) else None
+			paragraph = paragraphs[index] if paragraphs and index < len(paragraphs) else None
 			child = paragraph.node if paragraph else _linkedChild(node, offset)
 			if child is None:
 				# Enumerating and classifying the whole paragraph takes several round trips
@@ -284,7 +300,7 @@ class EditorText:
 				self.blocks.add(child)
 			before = self.length
 			self.boundaries[node, offset] = before
-			self._add(child, depth + 1, paragraph.text if paragraph else None)
+			self._add(child, depth + 1, paragraph.text if paragraph else None, cache=inside)
 			self.boundaries[node, offset + 1] = self.length
 			if block and self.length > before:
 				try:
