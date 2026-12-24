@@ -250,6 +250,109 @@ except RuntimeError:
 	assert done.value == [0, 0, 3, 6, 2, "absent"]
 
 
+def test_editorReusesUnchangedParagraphsAndReadsLivePositions(tmp_path: Path):
+	code = (
+		EDITOR_CHILD
+		+ """
+from types import SimpleNamespace
+from unittest.mock import Mock
+from NVDAObjects.behaviors import EditableTextWithAutoSelectDetection
+
+class Editor(chromium.ChromiumRichTextEditor, EditableTextWithAutoSelectDetection):
+	pass
+
+editor = object.__new__(Editor)
+editor._propertyCache = {}
+editor.node = root
+chromium.api.getFocusObject = lambda: editor
+client = StandIn()
+chromium.handler.client = lambda: client
+chromium.MIN_BATCH_PARAGRAPHS = 2
+children = [first, second]
+texts.update({root: chromium.EMBEDDED_OBJECT * 2, first: "one", second: "two"})
+offsets = {root: 0, first: 1, second: -1}
+client.caretOffset = Mock(side_effect=offsets.get)
+client.childAt = lambda node, index: children[index]
+client.parent = lambda node: root
+client.attributes = lambda node: {"display": "block"}
+client.interfaces = lambda node: {"Text", "Document"}
+client.node = lambda node: node
+byKey = {node.key: node for node in children}
+chromium.accessibleFor.nodeFor = lambda *key: byKey[key]
+chromium.batch.children = lambda targets, timeout: [[node.key for node in children]]
+chromium.batch.texts = Mock(side_effect=lambda keys, timeout: [texts[byKey[key]] for key in keys])
+chromium.batch.displays = lambda keys, timeout: ["block"] * len(keys)
+original = editor.editorText
+assert editor.editorText is original
+assert original.caret() == 1
+offsets.update({root: 1, first: -1, second: 2})
+client.caretOffset.reset_mock()
+assert original.caret() == 6
+assert [entry.args[0] for entry in client.caretOffset.call_args_list] == [root, second]
+
+# The selection can run backwards across the break. Its endpoints are in different paragraphs.
+chromium.Atspi = SimpleNamespace(Document=SimpleNamespace(get_text_selections=None))
+chromium.call = lambda *args: [
+	SimpleNamespace(start_object=second, start_offset=2, end_object=first, end_offset=1)
+]
+assert original.selection() == (1, 6)
+chromium.call = refused
+client.selections = lambda node: [(1, 3)] if node == first else [(0, 2)]
+assert original.selection() == (1, 6)
+
+# The caret can arrive before notification of a same-length edit.
+texts[second] = "new"
+editor.invalidateCache()
+edited = editor.editorText
+assert edited.text == "one\\nnew" and original.text == "one\\ntwo"
+assert chromium.batch.texts.call_count == 1
+
+# Chromium also reports a change to a paragraph the caret is not in.
+texts[first] = "changed"
+chromium.ChromiumObject.event_textChange(SimpleNamespace(node=first))
+assert editor.editorText.text == "changed\\nnew"
+assert editor.hasContentChangedSinceLastSelection
+children.reverse()
+editor.invalidateCache()
+assert editor.editorText.text == "new\\nchanged"
+editor.event_loseFocus()
+assert editor._paragraphCache is None
+result = True
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value is True
+
+
+def test_editorFallsBackOnlyForTheMissingParagraph(tmp_path: Path):
+	code = (
+		EDITOR_CHILD
+		+ """
+from unittest.mock import Mock
+
+client = StandIn()
+chromium.handler.client = lambda: client
+chromium.MIN_BATCH_PARAGRAPHS = 2
+texts[root] = chromium.EMBEDDED_OBJECT * 2
+client.caretOffset = lambda node: 1
+client.attributes = lambda node: {"display": "block"}
+client.characterCount = lambda node: len(texts[node])
+client.text = Mock(wraps=client.text)
+chromium.batch.children = lambda targets, timeout: [[first.key, second.key]]
+chromium.batch.texts = lambda keys, timeout: [texts[first], chromium.batch.UNANSWERED]
+chromium.batch.displays = lambda keys, timeout: ["block", "block"]
+chromium.accessibleFor.nodeFor = lambda *key: first
+editor = chromium.EditorText(root, chromium._ParagraphCache())
+assert [entry.args[0] for entry in client.text.call_args_list] == [root, second]
+result = editor.text
+"""
+	)
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=60)
+	done.assertClean()
+	assert done.value == "0123456789xyz\nsecond"
+
+
 #: A program that draws its own cursor, whose typed-in row was cleared by a key NVDA does not follow, as
 #: Control+U, while NVDA's column for its cursor is still where typing left it.
 DRAWN_ROW_CHILD = """

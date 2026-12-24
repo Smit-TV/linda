@@ -22,12 +22,15 @@ they work automatically in Chromium, Chrome, Discord, Antigravity, VS Code, Brav
 and every other Electron or Chromium-based application.
 """
 
+from itertools import batched
+from typing import NamedTuple
+
 import api
 import aria
 import textInfos
 from gi.repository import Atspi
-from linuxPlatform.atspi import handler
-from linuxPlatform.atspi.client import Node, NodeGone, call
+from linuxPlatform.atspi import accessibleFor, batch, handler
+from linuxPlatform.atspi.client import TIMEOUT_MS, Node, NodeGone, call
 from locationHelper import RectLTWH
 from logHandler import log
 from textInfos.offsets import OffsetsTextInfo, findEndOfLine, findStartOfLine
@@ -42,6 +45,10 @@ MAX_DEPTH = 12
 INSIDE_DEPTH = 4
 #: How many characters of an editor are read; a message is far shorter.
 MAX_CHARACTERS = 100000
+#: Below this many paragraphs, looking up each link directly is cheap.
+MIN_BATCH_PARAGRAPHS = 16
+#: Paragraphs asked about together before checking the editor's character limit.
+PARAGRAPHS_PER_BATCH = 512
 
 
 class Run:
@@ -105,10 +112,84 @@ def _isBlock(node: Node) -> bool:
 	return not display.startswith("inline")
 
 
+class _Paragraph(NamedTuple):
+	node: Node
+	text: str
+	block: bool
+
+
+class _ParagraphCache:
+	"""Paragraphs of a focused editor, keyed by their AT-SPI identity, never by their position."""
+
+	def __init__(self) -> None:
+		#: In child order. Discarding any entry forces a fresh GetChildren on the next read.
+		self._known: dict[tuple[str, str], _Paragraph] = {}
+
+	def discard(self, node: Node) -> None:
+		self._known.pop(node.key, None)
+
+	def _fetch(self, keys: list[tuple[str, str]]) -> None:
+		"""Ask only for new and changed paragraphs. A missing reply takes the usual hyperlink path."""
+		if not keys:
+			return
+		timeout = TIMEOUT_MS / 1000
+		texts = batch.texts(keys, timeout)
+		displays = batch.displays(keys, timeout)
+		for key, text, display in zip(keys, texts, displays):
+			if not isinstance(text, str) or not isinstance(display, str):
+				continue
+			child = accessibleFor.nodeFor(*key)
+			if child is not None:
+				self._known[key] = _Paragraph(child, text, not display.startswith("inline"))
+
+	def read(self, root: Node, text: str) -> list[_Paragraph | None] | None:
+		"""Only the all-embedded case has one child per character, in order. A move can arrive
+		before its edit event, so always check the current paragraph's identity and text.
+		"""
+		if len(text) < MIN_BATCH_PARAGRAPHS or text.count(EMBEDDED_OBJECT) != len(text):
+			self._known.clear()
+			return None
+		client = handler.client()
+		try:
+			index = client.caretOffset(root)
+			if len(self._known) == len(text) and 0 <= index <= len(text):
+				paragraphs = list(self._known.values())
+				index = min(index, len(text) - 1)
+				child = client.childAt(root, index)
+				if child == paragraphs[index].node:
+					paragraphs[index] = self._known[child.key] = _Paragraph(
+						child, client.text(child), _isBlock(child)
+					)
+					return paragraphs
+		except NodeGone:
+			return None
+
+		(children,) = batch.children([root.key], TIMEOUT_MS / 1000)
+		if not children or len(children) != len(text) or len(set(children)) != len(children):
+			self._known.clear()
+			return None
+		if 0 <= index < len(children):
+			self._known.pop(children[index], None)
+		# Bound each batch and stop fetching once the ordinary text alone reaches the read limit.
+		paragraphs = []
+		length = 0
+		for group in batched(children, PARAGRAPHS_PER_BATCH):
+			self._fetch([key for key in group if key not in self._known])
+			for key in group:
+				paragraph = self._known.get(key)
+				paragraphs.append(paragraph)
+				if paragraph is not None and EMBEDDED_OBJECT not in paragraph.text:
+					length += len(paragraph.text)
+			if length >= MAX_CHARACTERS:
+				break
+		self._known = {p.node.key: p for p in paragraphs if p is not None}
+		return paragraphs
+
+
 class EditorText:
 	"""An editor's text read as one, and where each of its characters comes from."""
 
-	def __init__(self, root: Node) -> None:
+	def __init__(self, root: Node, cache: _ParagraphCache | None = None) -> None:
 		self.root = root
 		self.runs: list[Run] = []
 		self.depths: dict[Node, int] = {}
@@ -123,7 +204,8 @@ class EditorText:
 		#: The objects that are paragraphs, which say where the screen breaks their lines: the editor
 		#: itself, and each block inside it.
 		self.blocks: set[Node] = {root}
-		self._add(root, 0)
+		self._embedded: dict[tuple[Node, int], Node] = {}
+		self._add(root, 0, cache=cache)
 		self.text = "".join(self._parts)
 
 	def _append(self, text: str, node: Node, nodeStart: int, nodeLength: int | None = None) -> None:
@@ -140,11 +222,14 @@ class EditorText:
 		self._parts.append(text)
 		self.length += len(text)
 
-	def _add(self, node: Node, depth: int) -> None:
+	def _add(
+		self, node: Node, depth: int, text: str | None = None, cache: _ParagraphCache | None = None
+	) -> None:
 		client = handler.client()
 		self.depths[node] = depth
 		try:
-			text = client.text(node)
+			if text is None:
+				text = client.text(node)
 		except NodeGone:
 			return
 		if not text:
@@ -153,6 +238,7 @@ class EditorText:
 		if EMBEDDED_OBJECT not in text or depth >= MAX_DEPTH:
 			self._append(text, node, 0)
 			return
+		paragraphs = cache.read(node, text) if cache else None
 		children = None
 		runStart = 0
 		index = 0
@@ -165,7 +251,8 @@ class EditorText:
 				continue
 			self._append(text[runStart:offset], node, runStart)
 			runStart = offset + 1
-			child = _linkedChild(node, offset)
+			paragraph = paragraphs[offset] if paragraphs and offset < len(paragraphs) else None
+			child = paragraph.node if paragraph else _linkedChild(node, offset)
 			if child is None:
 				# Enumerating and classifying the whole paragraph takes several round trips
 				# per child. Do it once, and only when a hyperlink did not give the answer.
@@ -178,7 +265,7 @@ class EditorText:
 				# A stale link must not introduce a cycle in the parents followed by shownLine.
 				child = None
 			try:
-				hasText = child is not None and "Text" in client.interfaces(child)
+				hasText = child is not None and (paragraph is not None or "Text" in client.interfaces(child))
 			except NodeGone:
 				hasText = False
 			if not hasText:
@@ -189,7 +276,7 @@ class EditorText:
 					name = ""
 				self._append(name or EMBEDDED_OBJECT, node, offset, 1)
 				continue
-			block = _isBlock(child)
+			block = paragraph.block if paragraph else _isBlock(child)
 			if block and self._break is None and self._parts and not self._parts[-1].endswith("\n"):
 				self._append("\n", node, offset, 0)
 			self.parents[child] = (node, offset)
@@ -197,14 +284,16 @@ class EditorText:
 				self.blocks.add(child)
 			before = self.length
 			self.boundaries[node, offset] = before
-			self._add(child, depth + 1)
+			self._add(child, depth + 1, paragraph.text if paragraph else None)
 			self.boundaries[node, offset + 1] = self.length
 			if block and self.length > before:
 				try:
-					self._break = (child, client.characterCount(child))
+					self._break = (child, len(paragraph.text) if paragraph else client.characterCount(child))
 				except NodeGone:
 					self._break = (child, 0)
 		self._append(text[runStart:], node, runStart)
+		if paragraphs:
+			self._embedded = {position: child for child, position in self.parents.items()}
 
 	def runAt(self, offset: int) -> Run | None:
 		return next((run for run in self.runs if run.flatStart <= offset < run.flatEnd), None)
@@ -268,6 +357,22 @@ class EditorText:
 	def caret(self) -> int:
 		"""Where the caret is in the whole text; the deepest object holding it says."""
 		client = handler.client()
+		if self._embedded:
+			# The editor says which paragraph holds the caret. Follow the same hint through
+			# embedded spans. When a child has no caret, its parent can hold it at the boundary.
+			node = self.root
+			found = None
+			while node is not None:
+				try:
+					offset = client.caretOffset(node)
+				except NodeGone:
+					break
+				if offset < 0:
+					break
+				found = self.offsetOf(node, offset)
+				node = self._embedded.get((node, offset))
+			if found is not None:
+				return found
 		holders = sorted(self.depths, key=self.depths.__getitem__, reverse=True)
 		for node in holders:
 			try:
@@ -286,6 +391,22 @@ class EditorText:
 		the end of the last's, or None when nothing is selected."""
 		client = handler.client()
 		found: list[int] = []
+		if self._embedded and hasattr(Atspi.Document, "get_text_selections"):
+			# Counting selections on the editor makes Chromium traverse every paragraph.
+			# Its Document interface gives both endpoints, even for a selection across paragraphs.
+			try:
+				if "Document" in client.interfaces(self.root):
+					selections = call(self.root, Atspi.Document.get_text_selections)
+					if not selections:
+						return None
+					if len(selections) == 1:
+						selection = selections[0]
+						start = self.offsetOf(client.node(selection.start_object), selection.start_offset)
+						end = self.offsetOf(client.node(selection.end_object), selection.end_offset)
+						if start is not None and end is not None:
+							return (min(start, end), max(start, end)) if start != end else None
+			except NodeGone:
+				pass
 		for node, depth in self.depths.items():
 			if depth == 0 and len(self.depths) > 1:
 				# Its own selection covers whole paragraphs, as embedded object characters.
@@ -307,8 +428,7 @@ class EditorText:
 
 
 class EditorTextInfo(OffsetsTextInfo):
-	"""The text of a rich text editor, its paragraphs' text read as one. The whole text is read
-	again for each TextInfo, which an editor of a message or two allows."""
+	"""One snapshot of the editor's text, shared by queries in the same core cycle."""
 
 	detectFormattingAfterCursorMaybeSlow = False
 	encoding = None
@@ -316,7 +436,7 @@ class EditorTextInfo(OffsetsTextInfo):
 	def _get_editorText(self) -> EditorText:
 		editorText = self.__dict__.get("editorTextCache")
 		if editorText is None:
-			editorText = self.editorTextCache = EditorText(self.obj.node)
+			editorText = self.editorTextCache = self.obj.editorText
 		return editorText
 
 	def _getStoryText(self) -> str:
@@ -401,6 +521,30 @@ class ChromiumRichTextEditor(NVDAObject):
 	def _get_TextInfo(self):
 		return EditorTextInfo
 
+	_paragraphCache: _ParagraphCache | None = None
+
+	def _get_editorText(self) -> EditorText:
+		if self._paragraphCache is None and self is api.getFocusObject():
+			self._paragraphCache = _ParagraphCache()
+		return EditorText(self.node, self._paragraphCache or _ParagraphCache())
+
+	def _textChanged(self, child: Node | None) -> None:
+		if self._paragraphCache is not None:
+			if child is None:
+				self._paragraphCache = None
+			else:
+				self._paragraphCache.discard(child)
+		self._propertyCache.pop(ChromiumRichTextEditor._get_editorText, None)
+		super().event_textChange()
+
+	def event_textChange(self) -> None:
+		self._textChanged(None)
+
+	def event_loseFocus(self) -> None:
+		self._paragraphCache = None
+		self._propertyCache.pop(ChromiumRichTextEditor._get_editorText, None)
+		super().event_loseFocus()
+
 	def event_gainFocus(self) -> None:
 		super().event_gainFocus()
 		_lookForUnshownLinesSoon(self)
@@ -465,7 +609,7 @@ def _shownCharacter(obj) -> tuple[Node, int] | None:
 		# now and then: a page that is loading has the focus on the document a moment, and a key
 		# soon after would go unread. A message box is where lines matter.
 		return None
-	text = EditorText(obj.node)
+	text = obj.editorText
 	offset = _firstSeen(text.text)
 	if offset is not None:
 		return text.locate(offset)
@@ -582,7 +726,7 @@ class ChromiumObject(NVDAObject):
 	def event_textChange(self) -> None:
 		editor = _editorHolding(self)
 		if editor is not None:
-			editor.event_textChange()
+			editor._textChanged(self.node)
 			return
 		if hasattr(super(), "event_textChange"):
 			super().event_textChange()
